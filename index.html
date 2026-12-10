@@ -1,14 +1,19 @@
 <!DOCTYPE html>
 <html lang="zh-CN">
 <head>
+  <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+  <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="theme-color" content="#edeafa">
   <link rel="manifest" href="./manifest.json">
   <script>
     (function initPwaBridge() {
-      if ('serviceWorker' in navigator) {
-        window.addEventListener('load', function() { navigator.serviceWorker.register('./sw.js').catch(function(){}); });
+      const isPwaHost = location.hostname.indexOf('github.io') >= 0 || location.protocol === 'http:' || location.protocol === 'https:' && location.hostname.indexOf('googleusercontent.com') === -1 && location.hostname.indexOf('google.com') === -1;
+      if (isPwaHost && 'serviceWorker' in navigator) {
+        window.addEventListener('load', function() {
+          navigator.serviceWorker.register('./sw.js').catch(function() {});
+        });
       }
       const URL_KEY = 'lavender_pwa_gas_url', PASS_KEY = 'lavender_pwa_gas_key';
       function getCfg() { return { url: localStorage.getItem(URL_KEY) || '', key: localStorage.getItem(PASS_KEY) || '' }; }
@@ -80,30 +85,28 @@
         });
       }
 
-      if (!window.google || !window.google.script) {
+      const needPolyfill = (!window.google || !window.google.script || !window.google.script.run);
+      if (needPolyfill) {
         window.google = { script: { run: makeRunner(null, null) } };
+        window.addEventListener('DOMContentLoaded', function() {
+          const cfg = getCfg();
+          const topActs = document.querySelector('.m-top-acts');
+          if (topActs) {
+            const deskA = topActs.querySelector('a[title="电脑版"]');
+            if (deskA && cfg.url) deskA.href = cfg.url + '?view=desktop';
+            const setBtn = document.createElement('button');
+            setBtn.className = 'btn-ghost';
+            setBtn.style.cssText = 'padding:4px 8px;';
+            setBtn.title = '连接设置';
+            setBtn.textContent = '⚙️';
+            setBtn.onclick = window.openPwaConfigModal;
+            topActs.insertBefore(setBtn, topActs.firstChild);
+          }
+          if (!cfg.url || !cfg.key) setTimeout(window.openPwaConfigModal, 300);
+        });
       }
-
-      window.addEventListener('DOMContentLoaded', function() {
-        const cfg = getCfg();
-        const topActs = document.querySelector('.m-top-acts');
-        if (topActs) {
-          const deskA = topActs.querySelector('a[title="电脑版"]');
-          if (deskA && cfg.url) deskA.href = cfg.url + '?view=desktop';
-          const setBtn = document.createElement('button');
-          setBtn.className = 'btn-ghost';
-          setBtn.style.cssText = 'padding:4px 8px;';
-          setBtn.title = '连接设置';
-          setBtn.textContent = '⚙️';
-          setBtn.onclick = window.openPwaConfigModal;
-          topActs.insertBefore(setBtn, topActs.firstChild);
-        }
-        if (!cfg.url || !cfg.key) setTimeout(window.openPwaConfigModal, 300);
-      });
     })();
   </script>
-  <meta charset="UTF-8">
-  #mpWriteBtn, #mpSaveDocBtn, #mpDocWarn { display: none !important; }
   <style>
     :root {
       --bg-gradient: linear-gradient(135deg, #c5cdf0 0%, #d5c8ee 52%, #bcc6ec 100%);
@@ -114,11 +117,12 @@
       --text-main: #23263d; --text-muted: #656b8a; --border: #dfe3f4;
     }
     * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+    #mpWriteBtn, #mpSaveDocBtn, #mpDocWarn { display: none !important; }
     body, button, input, select, textarea { font-family: "KaiTi", "STKaiti", "BiauKai", "DFKai-SB", "楷体", "标楷体", serif; }
     body {
       background-color: #c8cef0;
       background-image:
-        url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180' viewBox='0 0 180 180'%3E%3Cg fill='none' stroke='%23ffffff' stroke-opacity='0.28' stroke-width='1'%3E%3Cpath d='M30 20 L33 28 L41 31 L33 34 L30 42 L27 34 L19 31 L27 28 Z'/%3E%3Cpath d='M138 112 L140 118 L146 120 L140 122 L138 128 L136 122 L130 120 L136 118 Z'/%3E%3Ccircle cx='96' cy='46' r='2.2' fill='%23ffffff' fill-opacity='0.25' stroke='none'/%3E%3Ccircle cx='44' cy='136' r='1.8' fill='%23ffffff' fill-opacity='0.22' stroke='none'/%3E%3Cpath d='M122 36 Q130 24 138 36 Q130 48 122 36 Z' stroke-opacity='0.18'/%3E%3C/g%3E%3C/svg%3E"),
+        url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/200/svg' width='180' height='180' viewBox='0 0 180 180'%3E%3Cg fill='none' stroke='%23ffffff' stroke-opacity='0.28' stroke-width='1'%3E%3Cpath d='M30 20 L33 28 L41 31 L33 34 L30 42 L27 34 L19 31 L27 28 Z'/%3E%3Cpath d='M138 112 L140 118 L146 120 L140 122 L138 128 L136 122 L130 120 L136 118 Z'/%3E%3Ccircle cx='96' cy='46' r='2.2' fill='%23ffffff' fill-opacity='0.25' stroke='none'/%3E%3Ccircle cx='44' cy='136' r='1.8' fill='%23ffffff' fill-opacity='0.22' stroke='none'/%3E%3Cpath d='M122 36 Q130 24 138 36 Q130 48 122 36 Z' stroke-opacity='0.18'/%3E%3C/g%3E%3C/svg%3E"),
         var(--bg-gradient);
       color: var(--text-main); height: 100vh; display: flex; flex-direction: column; overflow: hidden;
     }
@@ -129,7 +133,7 @@
       height: 48px; border-bottom: 1px solid var(--border); padding: 0 10px;
       display: flex; align-items: center; justify-content: space-between; flex-shrink: 0; gap: 6px;
       background-image:
-        url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='48' viewBox='0 0 220 48'%3E%3Cg fill='%238c72d4' fill-opacity='0.09'%3E%3Cpath d='M24 14 L26 19 L31 21 L26 23 L24 28 L22 23 L17 21 L22 19 Z'/%3E%3Ccircle cx='120' cy='14' r='2'/%3E%3Ccircle cx='178' cy='30' r='2.4'/%3E%3C/g%3E%3C/svg%3E"),
+        url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/200/svg' width='220' height='48' viewBox='0 0 220 48'%3E%3Cg fill='%238c72d4' fill-opacity='0.09'%3E%3Cpath d='M24 14 L26 19 L31 21 L26 23 L24 28 L22 23 L17 21 L22 19 Z'/%3E%3Ccircle cx='120' cy='14' r='2'/%3E%3Ccircle cx='178' cy='30' r='2.4'/%3E%3C/g%3E%3C/svg%3E"),
         var(--head-grad);
     }
     .m-brand { display: flex; align-items: center; gap: 6px; min-width: 0; }
@@ -223,8 +227,18 @@
     .st-todo { background: #f1f2f8; color: #666c85; } .st-doing { background: #e6eaff; color: #424ea3; } .st-done { background: #e8f3ee; color: #2f7a57; }
     .k-title { font-size: 15px; font-weight: 700; line-height: 1.35; }
     .progress-wrap { display: flex; align-items: center; gap: 8px; font-size: 11.5px; color: #5e6482; }
-    .progress-bar { flex: 1; height: 7px; background: #fff; border: 1px solid var(--lav-mist); border-radius: 10px; overflow: hidden; }
-    .progress-fill { height: 100%; background: linear-gradient(90deg, var(--lav-blue), #8c72d4); }
+    .progress-bar {
+      flex: 1; height: 16px !important; background-color: transparent !important; border: none !important; border-radius: 0 !important;
+      position: relative; overflow: hidden;
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='64' height='16' viewBox='0 0 64 16'%3E%3Cpath d='M0 8 Q16 2 32 8 T64 8' fill='none' stroke='%23cfd5ef' stroke-width='1.6' stroke-linecap='round'/%3E%3Cpath d='M13 5.5 Q18 1 22 4.5 Q18 8 13 5.5 Z' fill='%23e2cdf4' opacity='0.8'/%3E%3Cpath d='M45 10.5 Q50 15 54 11.5 Q50 8 45 10.5 Z' fill='%23d4dbf5' opacity='0.85'/%3E%3C/svg%3E") !important;
+      background-repeat: repeat-x !important; background-position: left center !important; background-size: 64px 16px !important;
+    }
+    .progress-fill {
+      height: 100% !important; background-color: transparent !important;
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='64' height='16' viewBox='0 0 64 16'%3E%3Cpath d='M0 8 Q16 2 32 8 T64 8' fill='none' stroke='%237b86d6' stroke-width='2.1' stroke-linecap='round'/%3E%3Cpath d='M13 5.5 Q18 0.8 22 4.5 Q18 8.2 13 5.5 Z' fill='%2399a3da'/%3E%3Cpath d='M45 10.5 Q50 15.2 54 11.5 Q50 7.8 45 10.5 Z' fill='%23b18ce6'/%3E%3Ccircle cx='32' cy='8' r='2' fill='%238c72d4'/%3E%3C/svg%3E") !important;
+      background-repeat: repeat-x !important; background-position: left center !important; background-size: 64px 16px !important;
+      transition: width 0.3s ease;
+    }
     .date-badge { display: inline-flex; align-items: center; font-size: 11px; font-weight: 700; padding: 1px 7px; border-radius: 6px; background: rgba(255,255,255,0.92); border: 1px solid var(--lav-mist); color: #424ea3; }
     .date-badge.urgent { color: #c93b4b; border-color: #f3c2c8; background: #fff5f6; }
     .linked-chips { display: flex; flex-wrap: wrap; gap: 5px; }
@@ -240,15 +254,13 @@
     .shelf-section.is-finished-shelf .shelf-header { border-left-color: #3da374; color: #2a7a56; background: #eaf5f0; }
     .bookshelf-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 16px 10px; padding: 8px 4px 14px; }
     .book-slot { position: relative; display: flex; flex-direction: column; align-items: center; padding-bottom: 10px; border-bottom: 9px solid #d9d6f0; }
-    .book-card { width: 100px; height: 138px; border-radius: 4px 9px 9px 4px; padding: 10px 8px 8px 13px; position: relative; cursor: pointer; display: flex; flex-direction: column; justify-content: space-between; border: 1px solid rgba(124,135,214,0.35); box-shadow: inset 8px 0 10px -7px rgba(70,78,140,0.22), 2px 3px 8px rgba(90,98,168,0.12); }
+    .book-card { width: 100px; height: 146px; border-radius: 4px 9px 9px 4px; padding: 9px 8px 7px 13px; position: relative; cursor: pointer; display: flex; flex-direction: column; justify-content: space-between; border: 1px solid rgba(124,135,214,0.35); box-shadow: inset 8px 0 10px -7px rgba(70,78,140,0.22), 2px 3px 8px rgba(90,98,168,0.12); }
     .book-card.is-done { opacity: 0.78; }
     .book-spine-line { position: absolute; left: 7px; top: 0; bottom: 0; width: 1.5px; background: rgba(255,255,255,0.65); }
     .book-badge { font-size: 9.5px; font-weight: 700; padding: 1px 5px; border-radius: 4px; background: rgba(255,255,255,0.88); color: #424ea3; }
-    .book-title { font-size: 12px; font-weight: 700; color: #23263d; line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; word-break: break-word; }
-    .book-prog-wrap { width: 100%; height: 4px; background: rgba(255,255,255,0.75); border-radius: 4px; overflow: hidden; margin-top: 4px; }
-    .book-prog-fill { height: 100%; background: linear-gradient(90deg, var(--primary), #8c72d4); border-radius: 4px; }
-    .book-card.is-done .book-prog-fill { background: #3da374; }
-    .book-actions { display: flex; justify-content: flex-end; align-items: center; margin-top: 5px; }
+    .book-title { font-size: 12px; font-weight: 700; color: #23263d; line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; word-break: break-word; }
+    .book-prog-wrap { display: none !important; }
+    .book-actions { display: flex; justify-content: flex-end; align-items: center; margin-top: 4px; }
     .book-act-btn { background: rgba(255,255,255,0.9); border: 1px solid var(--lav-mist); border-radius: 5px; padding: 1px 6px; font-size: 10px; color: #424ea3; text-decoration: none; }
     .v-shelf-section { margin-bottom: 18px; }
     .v-shelf-header { display: flex; align-items: center; justify-content: space-between; padding: 6px 10px; border-radius: 8px; margin-bottom: 8px; background: #eef0fc; border-left: 3.5px solid var(--primary); font-size: 12.5px; font-weight: 700; color: #363e75; }
@@ -290,6 +302,7 @@
     .ck-table { width: 100%; border-collapse: collapse; margin-top: 6px; background: #fff; border: 1px solid var(--border); border-radius: 8px; font-size: 13px; }
     .ck-table td { padding: 6px 5px; border-top: 1px solid #f0f1f8; vertical-align: middle; }
     .ck-table tr.done input[type="text"] { text-decoration: line-through; color: var(--text-muted); }
+    #mcCkList { max-height: 220px; overflow-y: auto; -webkit-overflow-scrolling: touch; border-radius: 8px; }
     .mode-bar { display: flex; gap: 4px; align-items: center; flex-wrap: wrap; margin-bottom: 6px; }
     .mode-chip { padding: 3px 8px; border-radius: 6px; border: 1px solid var(--lav-mist); background: #fff; color: var(--text-muted); font-size: 12px; cursor: pointer; }
     .mode-chip.active { background: var(--primary); color: #fff; border-color: var(--primary); font-weight: 700; }
@@ -306,12 +319,13 @@
     .toc-bar.show { display: flex; }
     .toc-item { padding: 2px 8px; border-radius: 6px; background: #fff; border: 1px solid var(--lav-mist); font-size: 11.5px; color: #424ea3; white-space: nowrap; cursor: pointer; font-weight: 600; }
     .toc-item.is-sub { font-weight: 400; color: #656b8a; }
-    .article-editor { width: 100%; min-height: 260px; padding: 12px; border: 1px solid var(--border); border-radius: 0 0 10px 10px; background: rgba(255,255,255,0.95); font-size: 15px; line-height: 1.85; color: var(--text-main); outline: none; word-break: break-word; }
+    .article-editor { width: 100%; padding: 12px; border: 1px solid var(--border); border-radius: 0 0 10px 10px; background: rgba(255,255,255,0.95); font-size: 15px; line-height: 1.85; color: var(--text-main); outline: none; word-break: break-word; }
+    .article-editor, .wf-ed-wrap { height: 55vh !important; min-height: 240px !important; max-height: 55vh !important; overflow-y: auto !important; -webkit-overflow-scrolling: touch; }
     .is-readonly .article-editor, .is-readonly .wf-ed-wrap { border-radius: 10px; }
     .article-editor:empty::before { content: attr(data-ph); color: #b5bad0; pointer-events: none; }
     .article-editor h3 { font-size: 18px; font-weight: 700; color: #363e75; margin: 10px 0 5px; padding-bottom: 3px; border-bottom: 1.5px solid #e4e7f6; }
     .article-editor h4 { font-size: 16px; font-weight: 700; color: #5b68c4; margin: 8px 0 4px; }
-    .wf-ed-wrap { min-height: 200px; padding: 10px 8px; border: 1px solid var(--border); border-radius: 0 0 10px 10px; background: rgba(255,255,255,0.95); }
+    .wf-ed-wrap { padding: 10px 8px; border: 1px solid var(--border); border-radius: 0 0 10px 10px; background: rgba(255,255,255,0.95); }
     .wf-ed-row { display: flex; align-items: flex-start; gap: 5px; padding: 4px 0; }
     .wf-ed-toggle { width: 16px; text-align: center; font-size: 12px; color: var(--text-muted); flex-shrink: 0; }
     .wf-ed-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--lav-blue); margin-top: 7px; flex-shrink: 0; }
@@ -326,40 +340,6 @@
     .offline-reader { flex: 1; overflow-y: auto; padding: 14px; background: #fff; font-size: 15px; line-height: 1.8; white-space: pre-wrap; display: none; }
     .doc-text-editor { flex: 1; width: 100%; padding: 14px; border: none; background: #fff; font-size: 15px; line-height: 1.8; color: var(--text-main); outline: none; resize: none; display: none; }
     .empty-msg { text-align: center; padding: 24px 10px; color: var(--text-muted); font-size: 13px; }
-  /* 手机版：笔记内文框内部上下滑动，方便随时点上方标注 */
-    .article-editor,
-    .wf-ed-wrap {
-      height: 55vh !important;
-      min-height: 240px !important;
-      max-height: 55vh !important;
-      overflow-y: auto !important;
-      -webkit-overflow-scrolling: touch;
-    }
-  /* 手机版进度步骤框限高滚动 */
-    #mcCkList { max-height: 220px; overflow-y: auto; -webkit-overflow-scrolling: touch; border-radius: 8px; }
-  /* 手机版：蓝紫色延伸藤蔓进度条 */
-    .progress-bar {
-      flex: 1;
-      height: 16px !important;
-      background-color: transparent !important;
-      border: none !important;
-      border-radius: 0 !important;
-      position: relative;
-      overflow: hidden;
-      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='64' height='16' viewBox='0 0 64 16'%3E%3Cpath d='M0 8 Q16 2 32 8 T64 8' fill='none' stroke='%23cfd5ef' stroke-width='1.6' stroke-linecap='round'/%3E%3Cpath d='M13 5.5 Q18 1 22 4.5 Q18 8 13 5.5 Z' fill='%23e2cdf4' opacity='0.8'/%3E%3Cpath d='M45 10.5 Q50 15 54 11.5 Q50 8 45 10.5 Z' fill='%23d4dbf5' opacity='0.85'/%3E%3C/svg%3E") !important;
-      background-repeat: repeat-x !important;
-      background-position: left center !important;
-      background-size: 64px 16px !important;
-    }
-    .progress-fill {
-      height: 100% !important;
-      background-color: transparent !important;
-      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='64' height='16' viewBox='0 0 64 16'%3E%3Cpath d='M0 8 Q16 2 32 8 T64 8' fill='none' stroke='%237b86d6' stroke-width='2.1' stroke-linecap='round'/%3E%3Cpath d='M13 5.5 Q18 0.8 22 4.5 Q18 8.2 13 5.5 Z' fill='%2399a3da'/%3E%3Cpath d='M45 10.5 Q50 15.2 54 11.5 Q50 7.8 45 10.5 Z' fill='%23b18ce6'/%3E%3Ccircle cx='32' cy='8' r='2' fill='%238c72d4'/%3E%3C/svg%3E") !important;
-      background-repeat: repeat-x !important;
-      background-position: left center !important;
-      background-size: 64px 16px !important;
-      transition: width 0.3s ease;
-    }
   </style>
 </head>
 <body>
@@ -436,7 +416,7 @@
       <div id="mNotesList"></div>
     </section>
 
-    <!-- 4. 云端（已移除“最近更新”） -->
+    <!-- 4. 云端 -->
     <section id="page-drive" class="m-page">
       <div class="m-box" id="mOfflineBox" style="display:none;">
         <div class="m-box-head" style="margin-bottom:4px;"><span class="m-box-title">📥 离线文档</span></div>
@@ -713,7 +693,7 @@
     </div>
   </div>
 
-  <!-- 抽屉 5：文件预览 / 极简写 / 离线阅读 -->
+  <!-- 抽屉 5：文件预览 / 离线阅读 -->
   <div id="mPreviewOverlay" class="m-overlay">
     <div class="m-ov-head">
       <button class="btn-ghost" onclick="closePreview()">←</button>
@@ -750,6 +730,7 @@
       </div>
     </div>
   </div>
+
   <script>
     const CACHE_KEY = 'lavender_hub_cache_v5', CAL_COLOR_KEY = 'lavender_cal_colors_v1', DATE_BG_KEY = 'lavender_date_bgs_v1';
     const OFFLINE_QUEUE_KEY = 'lavender_offline_queue_v1', OFFLINE_DOCS_KEY = 'lavender_offline_docs_v1';
@@ -872,7 +853,7 @@
       return parts.join(' ');
     }
 
-    /* ========== 1. 日历（各自淡色周课表）& Tasks ========== */
+    /* ========== 1. 日历 & Tasks ========== */
     function getCustomCalColors() { try { return JSON.parse(localStorage.getItem(CAL_COLOR_KEY) || '{}'); } catch (e) { return {}; } }
     function getCustomDateBgs() { try { return JSON.parse(localStorage.getItem(DATE_BG_KEY) || '{}'); } catch (e) { return {}; } }
     function getEvColor(ev) { const m = getCustomCalColors(); return (ev.calendarId && m[ev.calendarId]) ? m[ev.calendarId] : (ev.color || '#5b68c4'); }
@@ -984,10 +965,10 @@
     function submitTask() { if (!navigator.onLine) { alert('需联网'); return; } const title = document.getElementById('mtTitle').value.trim(); if (!title) return; const payload = { id: document.getElementById('mtId').value, title: title, due: document.getElementById('mtDue').value, notes: document.getElementById('mtNotes').value.trim() }; closeOverlay('mTaskOverlay'); setLoading(true); google.script.run.withSuccessHandler(function(saved) { const list = state.tasks.lists.find(function(l) { return l.id === state.activeTaskListId; }); if (list) { const i = list.tasks.findIndex(function(x) { return x.id === saved.id; }); if (i >= 0) list.tasks[i] = saved; else list.tasks.unshift(saved); } renderTasks(); renderCalendar(); saveCache(); setLoading(false); }).saveTaskDetail(state.activeTaskListId, payload); }
     function handleDelTask() { if (!navigator.onLine || !confirm('确定删除？')) return; const tid = document.getElementById('mtId').value; closeOverlay('mTaskOverlay'); setLoading(true); google.script.run.withSuccessHandler(function() { const list = state.tasks.lists.find(function(l) { return l.id === state.activeTaskListId; }); if (list) list.tasks = list.tasks.filter(function(x) { return x.id !== tid; }); renderTasks(); renderCalendar(); saveCache(); setLoading(false); }).deleteTaskItem(state.activeTaskListId, tid); }
 
-    /* ========== 2. 看板 / 知识库 / 笔记书架（自动同步电脑排序） ========== */
+    /* ========== 2. 看板 / 知识库 / 笔记书架 ========== */
     function isShelfOnlyNote(n) { return !!(n && n.tag && n.tag.indexOf('__SHELF__:') === 0); }
     function isSubNote(n) { return !!(n && n.tag && n.tag.indexOf('__SUBNOTE__:') === 0); }
-    function isSysShelfCfg(n) { return !!(n && (n.tag === SHELF_CFG_TAG || n.tag === SHELF_ORDER_TAG || n.tag === SHELF_LINKS_TAG)); }
+    function isSysShelfCfg(n) { return !!(n && (n.tag === SHELF_CFG_TAG || n.tag === SHELF_ORDER_TAG || n.tag === SHELF_LINKS_TAG || (n.tag && n.tag.indexOf('__SYS_') === 0))); }
     function getSysJsonNote(tagName, defVal) { const cfg = state.notes.find(function(n) { return n && n.tag === tagName; }); if (!cfg || !cfg.content) return defVal; try { return JSON.parse(cfg.content) || defVal; } catch (e) { return defVal; } }
     function applyCloudOrder(orderArr, items, getKey) { if (!Array.isArray(orderArr) || !orderArr.length) return items; return items.slice().sort(function(a, b) { const ia = orderArr.indexOf(getKey(a)), ib = orderArr.indexOf(getKey(b)); if (ia === -1 && ib === -1) return 0; if (ia === -1) return 1; if (ib === -1) return -1; return ia - ib; }); }
     function openQuickLink(url, title) { if (url && url.indexOf('docs.google.com/forms/') >= 0) { const m = url.match(/\/d\/([-\w]{25,})/); openPreview(m ? m[1] : '', title, url, true); } else window.open(url, '_blank'); }
@@ -1037,7 +1018,7 @@
         state.books.forEach(function(b) { if (b.isFinished) finished.push(b); else if (b.tag && b.tag.trim()) { const t = b.tag.trim(); if (!tagGroups[t]) tagGroups[t] = []; tagGroups[t].push(b); } else untagged.push(b); });
         const renderBookCard = function(b) {
           const isForm = b.typeLabel === '表单' || (b.url && b.url.indexOf('/forms/') >= 0), prog = b.isFinished ? 100 : (Number(b.progress) || 0);
-          return '<div class="book-slot"><div class="book-card ' + (b.isFinished ? 'is-done' : '') + '" style="background:' + esc(b.color || '#ebeefc') + ';" onclick="openPreview(\'' + esc(b.fileId) + '\',\'' + esc(b.title) + '\',\'' + esc(b.url) + '\',' + isForm + ')"><div class="book-spine-line"></div><div style="display:flex;justify-content:space-between;align-items:center;"><span class="book-badge">' + esc(b.typeLabel || '资料') + '</span><span style="font-size:10px;font-weight:700;color:' + (b.isFinished ? '#2a7a56' : '#424ea3') + ';">' + (b.isFinished ? '✓' : (prog > 0 ? prog + '%' : '')) + '</span></div><div class="book-title">' + esc(b.title) + '</div><div>' + (prog > 0 || b.isFinished ? '<div class="book-prog-wrap"><div class="book-prog-fill" style="width:' + prog + '%;"></div></div>' : '') + '<div class="book-actions" onclick="event.stopPropagation()"><a class="book-act-btn" href="' + esc(b.url) + '" target="_blank">↗</a></div></div></div></div>';
+          return '<div class="book-slot"><div class="book-card ' + (b.isFinished ? 'is-done' : '') + '" data-book-id="' + esc(b.id) + '" style="background:' + esc(b.color || '#ebeefc') + ';" onclick="openPreview(\'' + esc(b.fileId) + '\',\'' + esc(b.title) + '\',\'' + esc(b.url) + '\',' + isForm + ')"><div class="book-spine-line"></div><div style="display:flex;justify-content:space-between;align-items:center;"><span class="book-badge">' + esc(b.typeLabel || '资料') + '</span><span style="font-size:10px;font-weight:700;color:' + (b.isFinished ? '#2a7a56' : '#424ea3') + ';">' + (b.isFinished ? '✓' : (prog > 0 ? prog + '%' : '')) + '</span></div><div class="book-title">' + esc(b.title) + '</div><div><div class="book-actions" onclick="event.stopPropagation()"><a class="book-act-btn" href="' + esc(b.url) + '" target="_blank">↗</a></div></div></div></div>';
         };
         const renderShelf = function(title, list, extraClass) { if (!list.length) return ''; return '<div class="shelf-section ' + (extraClass || '') + '"><div class="shelf-header"><span>' + title + ' ' + list.length + '</span></div><div class="bookshelf-grid">' + list.map(renderBookCard).join('') + '</div></div>'; };
         let sHtml = ''; Object.keys(tagGroups).forEach(function(tag) { sHtml += renderShelf('✦ ' + esc(tag), tagGroups[tag], ''); });
@@ -1073,32 +1054,59 @@
       body.innerHTML = html;
     }
 
-    /* ========== 卡片编辑 + 关联选择器 + 复选框连日程 ========== */
+    /* ========== 卡片编辑 + 防重复唯一 ID 锁定 ========== */
     function updateMobileCoverPreview() { const b = document.getElementById('mcCoverBanner'), u = normalizeImgUrl(document.getElementById('mcCoverUrl').value); if (u && !document.getElementById('mcParentId').value) { b.style.backgroundImage = 'url("' + u.replace(/"/g, '%22') + '")'; b.style.display = 'block'; } else { b.style.display = 'none'; b.style.backgroundImage = ''; } }
     function pickCardColor(color, el) { state.editingCardColor = color || ''; document.getElementById('mCardOverlay').style.background = state.editingCardColor || '#fcfcff'; const sw = document.querySelectorAll('#mcColorSwatches .c-swatch'); sw.forEach(function(s) { s.classList.remove('selected'); }); if (el) el.classList.add('selected'); else { let m = false; sw.forEach(function(s) { if (s.getAttribute('data-color') === state.editingCardColor) { s.classList.add('selected'); m = true; } }); if (!m && state.editingCardColor) { const cp = document.getElementById('mcCustomColor'); if (cp) cp.value = state.editingCardColor; } } }
     function pickNoteColor(color, el) { state.editingNoteColor = color || '#ffffff'; document.getElementById('mNoteOverlay').style.background = state.editingNoteColor; const sw = document.querySelectorAll('#mnColorSwatches .c-swatch'); sw.forEach(function(s) { s.classList.remove('selected'); }); if (el) el.classList.add('selected'); else { let m = false; sw.forEach(function(s) { if (s.getAttribute('data-color') === state.editingNoteColor) { s.classList.add('selected'); m = true; } }); if (!m && state.editingNoteColor) { const cp = document.getElementById('mnCustomColor'); if (cp) cp.value = state.editingNoteColor; } } }
+
     function openCardOverlay(cardId, presetParentId, startEdit) {
       const ov = document.getElementById('mCardOverlay');
       if (cardId) {
-        const c = state.cards.find(function(x) { return x.id === cardId; }); if (!c) return;
-        document.getElementById('mcId').value = c.id; document.getElementById('mcParentId').value = c.parentId || ''; document.getElementById('mcTitle').value = c.title;
-        document.getElementById('mcCat').value = c.category; document.getElementById('mcStatus').value = c.status; document.getElementById('mcSubType').value = c.subType || '';
-        document.getElementById('mcStart').value = c.startDate || ''; document.getElementById('mcDue').value = c.dueDate || '';
-        document.getElementById('mcCur').value = c.currentVal || 0; document.getElementById('mcTar').value = (c.targetVal === 0 || c.targetVal === '0') ? 0 : (c.targetVal || 100);
-        pickCardColor(c.color || ''); state.editingLinks = getVisibleCardLinks(c.linkUrl); document.getElementById('mcCoverUrl').value = getCardCover(c.linkUrl);
-        state.editingChecklist = parseCardChecklist(c.checklist); loadContentIntoEditor('card', c.note || ''); switchProgMode(state.editingChecklist.length ? 'checklist' : 'number');
+        const cleanId = String(cardId).trim();
+        const c = state.cards.find(function(x) { return String(x.id).trim() === cleanId; });
+        if (!c) return;
+        document.getElementById('mcId').value = String(c.id).trim();
+        document.getElementById('mcParentId').value = c.parentId || '';
+        document.getElementById('mcTitle').value = c.title;
+        document.getElementById('mcCat').value = c.category;
+        document.getElementById('mcStatus').value = c.status;
+        document.getElementById('mcSubType').value = c.subType || '';
+        document.getElementById('mcStart').value = c.startDate || '';
+        document.getElementById('mcDue').value = c.dueDate || '';
+        document.getElementById('mcCur').value = c.currentVal || 0;
+        document.getElementById('mcTar').value = (c.targetVal === 0 || c.targetVal === '0') ? 0 : (c.targetVal || 100);
+        pickCardColor(c.color || '');
+        state.editingLinks = getVisibleCardLinks(c.linkUrl);
+        document.getElementById('mcCoverUrl').value = getCardCover(c.linkUrl);
+        state.editingChecklist = parseCardChecklist(c.checklist);
+        loadContentIntoEditor('card', c.note || '');
+        switchProgMode(state.editingChecklist.length ? 'checklist' : 'number');
       } else {
         const pid = presetParentId || '';
-        document.getElementById('mcId').value = ''; document.getElementById('mcParentId').value = pid; document.getElementById('mcTitle').value = '';
+        document.getElementById('mcId').value = '';
+        document.getElementById('mcParentId').value = pid;
+        document.getElementById('mcTitle').value = '';
         document.getElementById('mcCat').value = (state.activeBoard === '知识库' || state.activeBoard === '笔记书架') ? '目标' : state.activeBoard;
-        document.getElementById('mcStatus').value = '进行中'; document.getElementById('mcSubType').value = pid ? '子任务' : (state.activeSubTag || '');
-        document.getElementById('mcStart').value = ''; document.getElementById('mcDue').value = ''; document.getElementById('mcCur').value = 0; document.getElementById('mcTar').value = 100;
-        pickCardColor(''); state.editingLinks = []; document.getElementById('mcCoverUrl').value = ''; state.editingChecklist = []; loadContentIntoEditor('card', ''); switchProgMode('number');
+        document.getElementById('mcStatus').value = '进行中';
+        document.getElementById('mcSubType').value = pid ? '子任务' : (state.activeSubTag || '');
+        document.getElementById('mcStart').value = '';
+        document.getElementById('mcDue').value = '';
+        document.getElementById('mcCur').value = 0;
+        document.getElementById('mcTar').value = 100;
+        pickCardColor('');
+        state.editingLinks = [];
+        document.getElementById('mcCoverUrl').value = '';
+        state.editingChecklist = [];
+        loadContentIntoEditor('card', '');
+        switchProgMode('number');
       }
       document.getElementById('mcBackParent').style.display = document.getElementById('mcParentId').value ? 'inline-block' : 'none';
       document.getElementById('mcCoverGroup').style.display = document.getElementById('mcParentId').value ? 'none' : 'block';
-      updateMobileCoverPreview(); renderLinkedChips(); updatePct(); setCardEditMode(cardId ? !!startEdit : true); ov.classList.add('show');
+      updateMobileCoverPreview(); renderLinkedChips(); updatePct();
+      setCardEditMode(cardId ? !!startEdit : true);
+      ov.classList.add('show');
     }
+
     function setCardEditMode(isEdit) {
       state.cardEditMode = !!isEdit;
       const ov = document.getElementById('mCardOverlay'), curId = document.getElementById('mcId').value, curPid = document.getElementById('mcParentId').value;
@@ -1152,12 +1160,16 @@
     }
     function quickAddSubCard() {
       const pid = document.getElementById('mcId').value, inp = document.getElementById('mcNewSub'), title = inp.value.trim(); if (!pid || !title) return; inp.value = '';
-      const tempId = 'temp_sub_' + Date.now(), payload = { parentId: pid, category: document.getElementById('mcCat').value, subType: '子任务', title: title, status: '进行中', currentVal: 0, targetVal: 100, unit: '%' };
-      state.cards.unshift(Object.assign({ id: tempId, progress: 0, dueDate: '', startDate: '', note: '', linkUrl: '', color: '', checklist: '' }, payload));
+      const subId = 'c_' + Date.now(), payload = { id: subId, parentId: pid, category: document.getElementById('mcCat').value, subType: '子任务', title: title, status: '进行中', currentVal: 0, targetVal: 100, unit: '%' };
+      state.cards.unshift(Object.assign({ progress: 0, dueDate: '', startDate: '', note: '', linkUrl: '', color: '', checklist: '' }, payload));
       renderSubCards(pid); renderBoard(); saveCache();
       if (!navigator.onLine) { queueOfflineOp({ type: 'saveCard', payload: payload }); return; }
       setLoading(true);
-      google.script.run.withSuccessHandler(function(saved) { const i = state.cards.findIndex(function(c) { return c.id === tempId; }); if (i >= 0) state.cards[i] = saved; renderSubCards(pid); renderBoard(); saveCache(); setLoading(false); }).withFailureHandler(function() { setLoading(false); }).saveCard(payload);
+      google.script.run.withSuccessHandler(function(saved) {
+        const i = state.cards.findIndex(function(c) { return c.id === subId || c.id === saved.id; });
+        if (i >= 0) state.cards[i] = saved;
+        renderSubCards(pid); renderBoard(); saveCache(); setLoading(false);
+      }).withFailureHandler(function() { setLoading(false); }).saveCard(payload);
     }
     function backToParentCard() { const pid = document.getElementById('mcParentId').value; if (pid) openCardOverlay(pid, null, false); }
     function renderLinkedChips() {
@@ -1212,23 +1224,85 @@
       else { state.editingLinks.push(it); renderLinkedChips(); }
       closeOverlay('mLinkPickerOverlay');
     }
-    function submitCard() {
-      const title = document.getElementById('mcTitle').value.trim(); if (!title) return;
-      const ckStr = (state.editingProgMode === 'checklist' && state.editingChecklist.length) ? JSON.stringify(state.editingChecklist) : '';
-      const curVal = Number(document.getElementById('mcCur').value) || 0, tarRaw = document.getElementById('mcTar').value, tarVal = (tarRaw === '0') ? 0 : (Number(tarRaw) || 100);
-      let pct = tarVal > 0 ? Math.min(100, Math.max(0, Math.round((curVal / tarVal) * 100))) : 0;
-      if (ckStr && state.editingChecklist.length) pct = Math.round((state.editingChecklist.filter(function(x) { return x.done; }).length / state.editingChecklist.length) * 100);
-      const allLinks = state.editingLinks.slice(), coverUrl = document.getElementById('mcParentId').value ? '' : document.getElementById('mcCoverUrl').value.trim();
-      if (coverUrl) allLinks.push({ type: '__cover', url: coverUrl });
-      const oldId = document.getElementById('mcId').value, tempId = oldId || ('temp_c_' + Date.now());
-      const payload = { id: oldId, parentId: document.getElementById('mcParentId').value, category: document.getElementById('mcCat').value, subType: document.getElementById('mcSubType').value.trim(), title: title, status: document.getElementById('mcStatus').value, currentVal: curVal, targetVal: tarVal, unit: '%', startDate: document.getElementById('mcStart').value, dueDate: document.getElementById('mcDue').value, linkUrl: allLinks.length ? JSON.stringify(allLinks) : '', note: serializeEditorContent('card'), color: state.editingCardColor, checklist: ckStr };
-      const localCard = Object.assign({ progress: pct, updatedAt: '刚刚' }, payload, { id: tempId });
-      const idx = state.cards.findIndex(function(c) { return c.id === tempId; }); if (idx >= 0) state.cards[idx] = localCard; else state.cards.unshift(localCard);
-      document.getElementById('mcId').value = tempId; setCardEditMode(false); renderBoard(); saveCache();
-      if (!navigator.onLine) { queueOfflineOp({ type: 'saveCard', payload: payload }); return; }
-      setLoading(true);
-      google.script.run.withSuccessHandler(function(saved) { const i = state.cards.findIndex(function(c) { return c.id === tempId; }); if (i >= 0) state.cards[i] = saved; if (document.getElementById('mcId').value === tempId) document.getElementById('mcId').value = saved.id; renderBoard(); saveCache(); setLoading(false); }).withFailureHandler(function() { queueOfflineOp({ type: 'saveCard', payload: payload }); setLoading(false); }).saveCard(payload);
+
+    function upsertLocalCard(cardObj) {
+      const cid = String(cardObj.id || '').trim();
+      if (!cid) return;
+      const idx = state.cards.findIndex(function(c) { return String(c.id).trim() === cid; });
+      if (idx >= 0) {
+        state.cards[idx] = Object.assign({}, state.cards[idx], cardObj, { id: cid });
+      } else {
+        state.cards.unshift(Object.assign({}, cardObj, { id: cid }));
+      }
     }
+
+    function submitCard() {
+      const title = document.getElementById('mcTitle').value.trim();
+      if (!title) return;
+      const ckStr = (state.editingProgMode === 'checklist' && state.editingChecklist.length) ? JSON.stringify(state.editingChecklist) : '';
+      const curVal = Number(document.getElementById('mcCur').value) || 0;
+      const tarRaw = document.getElementById('mcTar').value;
+      const tarVal = (tarRaw === '0') ? 0 : (Number(tarRaw) || 100);
+      let pct = tarVal > 0 ? Math.min(100, Math.max(0, Math.round((curVal / tarVal) * 100))) : 0;
+      if (ckStr && state.editingChecklist.length) {
+        const active = state.editingChecklist.filter(function(x) { return !x.canceled; });
+        pct = active.length ? Math.round((active.filter(function(x) { return x.done; }).length / active.length) * 100) : 0;
+      }
+      const allLinks = state.editingLinks.slice();
+      const coverUrl = document.getElementById('mcParentId').value ? '' : document.getElementById('mcCoverUrl').value.trim();
+      if (coverUrl) allLinks.push({ type: '__cover', url: coverUrl });
+
+      const idEl = document.getElementById('mcId');
+      let finalId = (idEl.value || '').trim();
+      if (!finalId || finalId.indexOf('temp_') === 0) {
+        finalId = 'c_' + Date.now();
+      }
+      idEl.value = finalId;
+
+      const payload = {
+        id: finalId,
+        parentId: document.getElementById('mcParentId').value,
+        category: document.getElementById('mcCat').value,
+        subType: document.getElementById('mcSubType').value.trim(),
+        title: title,
+        status: document.getElementById('mcStatus').value,
+        currentVal: curVal,
+        targetVal: tarVal,
+        unit: '%',
+        startDate: document.getElementById('mcStart').value,
+        dueDate: document.getElementById('mcDue').value,
+        linkUrl: allLinks.length ? JSON.stringify(allLinks) : '',
+        note: serializeEditorContent('card'),
+        color: state.editingCardColor,
+        checklist: ckStr
+      };
+
+      upsertLocalCard(Object.assign({ progress: pct, updatedAt: '刚刚' }, payload));
+      setCardEditMode(false);
+      renderBoard();
+      saveCache();
+
+      if (!navigator.onLine) {
+        queueOfflineOp({ type: 'saveCard', payload: payload });
+        return;
+      }
+      setLoading(true);
+      google.script.run.withSuccessHandler(function(saved) {
+        if (saved && saved.id) {
+          upsertLocalCard(saved);
+          if (document.getElementById('mcId').value === finalId) {
+            document.getElementById('mcId').value = saved.id;
+          }
+        }
+        renderBoard();
+        saveCache();
+        setLoading(false);
+      }).withFailureHandler(function() {
+        queueOfflineOp({ type: 'saveCard', payload: payload });
+        setLoading(false);
+      }).saveCard(payload);
+    }
+
     function handleDelCard() { if (!navigator.onLine) { alert('需联网'); return; } const id = document.getElementById('mcId').value; if (!id || !confirm('确定删除？')) return; state.cards = state.cards.filter(function(c) { return c.id !== id && c.parentId !== id; }); closeOverlay('mCardOverlay'); renderBoard(); saveCache(); setLoading(true); google.script.run.withSuccessHandler(function() { setLoading(false); }).deleteCard(id); }
 
     /* ========== 3. 便签 & 书架子笔记 ========== */
@@ -1290,20 +1364,28 @@
     function submitNote() {
       const title = document.getElementById('mnTitle').value.trim(), content = serializeEditorContent('note');
       if (!title && !content) { closeOverlay('mNoteOverlay'); return; }
-      const oldId = document.getElementById('mnId').value, tempId = oldId || ('temp_n_' + Date.now());
+      const idEl = document.getElementById('mnId');
+      let finalId = (idEl.value || '').trim();
+      if (!finalId || finalId.indexOf('temp_') === 0) finalId = 'n_' + Date.now();
+      idEl.value = finalId;
+
       const cid = document.getElementById('mnCardId').value, pnid = document.getElementById('mnParentNoteId').value, rawTag = document.getElementById('mnTag').value.trim();
       const tagVal = cid ? ('__CARD__:' + cid) : (pnid ? ('__SUBNOTE__:' + pnid) : (window._editingShelfNote ? ('__SHELF__:' + rawTag) : rawTag));
-      const payload = { id: oldId, title: title || '无标题', content: content, color: state.editingNoteColor, pinned: document.getElementById('mnPinned').checked, tag: tagVal, archived: document.getElementById('mnArchived').value === '1' };
-      const localNote = Object.assign({ updatedAt: '刚刚' }, payload, { id: tempId });
-      const idx = state.notes.findIndex(function(x) { return x.id === tempId; }); if (idx >= 0) state.notes[idx] = localNote; else state.notes.unshift(localNote);
-      document.getElementById('mnId').value = tempId; setNoteEditMode(false); renderNotes(); if (cid) renderCardChildNotes(cid); renderMobileShelfSubNotes(tempId); saveCache();
+      const payload = { id: finalId, title: title || '无标题', content: content, color: state.editingNoteColor, pinned: document.getElementById('mnPinned').checked, tag: tagVal, archived: document.getElementById('mnArchived').value === '1' };
+      const localNote = Object.assign({ updatedAt: '刚刚' }, payload);
+      const idx = state.notes.findIndex(function(x) { return x.id === finalId; }); if (idx >= 0) state.notes[idx] = localNote; else state.notes.unshift(localNote);
+      setNoteEditMode(false); renderNotes(); if (cid) renderCardChildNotes(cid); renderMobileShelfSubNotes(finalId); saveCache();
       if (!navigator.onLine) { queueOfflineOp({ type: 'saveNote', payload: payload }); return; }
       setLoading(true);
-      google.script.run.withSuccessHandler(function(saved) { const i = state.notes.findIndex(function(x) { return x.id === tempId; }); if (i >= 0) state.notes[i] = saved; if (document.getElementById('mnId').value === tempId) document.getElementById('mnId').value = saved.id; renderNotes(); if (cid) renderCardChildNotes(cid); renderMobileShelfSubNotes(saved.id); saveCache(); setLoading(false); }).withFailureHandler(function() { queueOfflineOp({ type: 'saveNote', payload: payload }); setLoading(false); }).saveNote(payload);
+      google.script.run.withSuccessHandler(function(saved) {
+        const i = state.notes.findIndex(function(x) { return x.id === finalId || x.id === saved.id; });
+        if (i >= 0) state.notes[i] = saved;
+        if (document.getElementById('mnId').value === finalId) document.getElementById('mnId').value = saved.id;
+        renderNotes(); if (cid) renderCardChildNotes(cid); renderMobileShelfSubNotes(saved.id); saveCache(); setLoading(false);
+      }).withFailureHandler(function() { queueOfflineOp({ type: 'saveNote', payload: payload }); setLoading(false); }).saveNote(payload);
     }
     function handleDelNote() { if (!navigator.onLine) { alert('需联网'); return; } const id = document.getElementById('mnId').value, cid = document.getElementById('mnCardId').value; if (!id || !confirm('确定删除？')) return; closeOverlay('mNoteOverlay'); state.notes = state.notes.filter(function(x) { return x.id !== id; }); renderNotes(); if (cid) renderCardChildNotes(cid); saveCache(); setLoading(true); google.script.run.withSuccessHandler(function() { setLoading(false); }).deleteNote(id); }
-
-    /* ========== 4. 精简云端（已移除“最近更新”）& 离线阅读 ========== */
+    /* ========== 4. 精简云端 & 离线阅读 ========== */
     function getOfflineDocs() { try { return JSON.parse(localStorage.getItem(OFFLINE_DOCS_KEY) || '{}'); } catch (e) { return {}; } }
     function saveOfflineDocs(map) { try { localStorage.setItem(OFFLINE_DOCS_KEY, JSON.stringify(map)); } catch (e) { alert('本地空间不足'); } }
     function renderOfflineDocsList() {
@@ -1319,7 +1401,7 @@
       const d = getOfflineDocs()[id]; if (!d) return;
       curPreview = { fileId: id, title: d.title, url: d.url || '#', isForm: false, writeMode: false };
       document.getElementById('mpTitle').textContent = '📥 ' + d.title; document.getElementById('mpFrame').style.display = 'none'; document.getElementById('mpDocEditor').style.display = 'none'; document.getElementById('mpDocWarn').classList.remove('show');
-      document.getElementById('mpWriteBtn').style.display = 'inline-block'; document.getElementById('mpWriteBtn').textContent = '✍️'; document.getElementById('mpSaveDocBtn').style.display = 'none'; document.getElementById('mpOfflineBtn').style.display = 'none'; document.getElementById('mpOpenBtn').href = d.url || '#';
+      document.getElementById('mpWriteBtn').style.display = 'none'; document.getElementById('mpSaveDocBtn').style.display = 'none'; document.getElementById('mpOfflineBtn').style.display = 'none'; document.getElementById('mpOpenBtn').href = d.url || '#';
       const reader = document.getElementById('mpOfflineReader'); reader.textContent = d.text || ''; reader.style.display = 'block'; document.getElementById('mPreviewOverlay').classList.add('show');
     }
     function renderDriveTree() {
@@ -1351,7 +1433,7 @@
       const looksForm = isForm || (url && url.indexOf('/forms/') >= 0);
       curPreview = { fileId: fileId || '', title: title || '预览', url: url || '#', isForm: looksForm, writeMode: false };
       document.getElementById('mpTitle').textContent = curPreview.title; document.getElementById('mpOpenBtn').href = curPreview.url;
-      document.getElementById('mpWriteBtn').style.display = (!looksForm && fileId) ? 'inline-block' : 'none'; document.getElementById('mpWriteBtn').textContent = '✍️';
+      document.getElementById('mpWriteBtn').style.display = 'none';
       document.getElementById('mpSaveDocBtn').style.display = 'none'; document.getElementById('mpOfflineBtn').style.display = (!looksForm && fileId) ? 'inline-block' : 'none';
       document.getElementById('mpDocWarn').classList.remove('show'); document.getElementById('mpOfflineReader').style.display = 'none'; document.getElementById('mpDocEditor').style.display = 'none';
       const frame = document.getElementById('mpFrame'); frame.style.display = 'block'; document.getElementById('mPreviewOverlay').classList.add('show');
@@ -1364,30 +1446,10 @@
       setLoading(true);
       google.script.run.withSuccessHandler(function(res) { setLoading(false); if (res && res.ok) { const m = getOfflineDocs(); m[curPreview.fileId] = { title: curPreview.title, url: curPreview.url, text: res.text || '' }; saveOfflineDocs(m); renderOfflineDocsList(); alert('已存离线'); } else alert('仅支持 Google Docs'); }).withFailureHandler(function() { setLoading(false); }).getOfflineDocText(curPreview.fileId);
     }
-    function togglePreviewWriteMode() {
-      if (!curPreview.fileId) return;
-      curPreview.writeMode = !curPreview.writeMode;
-      const frame = document.getElementById('mpFrame'), reader = document.getElementById('mpOfflineReader'), ed = document.getElementById('mpDocEditor');
-      if (curPreview.writeMode) {
-        frame.style.display = 'none'; reader.style.display = 'none'; document.getElementById('mpDocWarn').classList.add('show'); ed.style.display = 'block';
-        document.getElementById('mpWriteBtn').textContent = '👁'; document.getElementById('mpSaveDocBtn').style.display = 'inline-block';
-        const cached = getOfflineDocs()[curPreview.fileId];
-        if (!navigator.onLine && cached) { ed.value = cached.text || ''; return; }
-        ed.value = '读取中...'; setLoading(true);
-        google.script.run.withSuccessHandler(function(res) { setLoading(false); if (res && res.ok) ed.value = res.text || ''; else { alert('非 Google Docs'); togglePreviewWriteMode(); } }).withFailureHandler(function() { setLoading(false); }).getOfflineDocText(curPreview.fileId);
-      } else {
-        document.getElementById('mpDocWarn').classList.remove('show'); ed.style.display = 'none'; document.getElementById('mpSaveDocBtn').style.display = 'none';
-        document.getElementById('mpWriteBtn').textContent = '✍️'; frame.style.display = 'block';
-      }
-    }
-    function saveMinimalDoc() {
-      if (!curPreview.fileId) return; const txt = document.getElementById('mpDocEditor').value;
-      const m = getOfflineDocs(); if (m[curPreview.fileId]) { m[curPreview.fileId].text = txt; saveOfflineDocs(m); }
-      if (!navigator.onLine) { queueOfflineOp({ type: 'saveDoc', fileId: curPreview.fileId, text: txt }); alert('已存队列'); return; }
-      setLoading(true); google.script.run.withSuccessHandler(function(res) { setLoading(false); alert(res && res.ok ? '已同步' : '失败'); }).withFailureHandler(function() { setLoading(false); }).saveOfflineDocText(curPreview.fileId, txt);
-    }
+    function togglePreviewWriteMode() {}
+    function saveMinimalDoc() {}
 
-    /* ========== 5. 写作引擎（根治 1. 1. 1. 叠加 + 100+ 修复） ========== */
+    /* ========== 5. 写作引擎 ========== */
     function genWfId() { return 'wf_' + Math.random().toString(36).slice(2, 9); }
     function getWfTree(ctx) { return ctx === 'note' ? quickNoteTree : cardNoteTree; }
     function setWfTree(ctx, tree) { if (ctx === 'note') quickNoteTree = tree; else cardNoteTree = tree; }
@@ -1519,7 +1581,8 @@
       else if (e.key === 'Tab' && e.shiftKey) { e.preventDefault(); if (f.parent) { const pi = findWfNode(tree, f.parent.id); if (pi) { pi.list.splice(pi.index + 1, 0, f.list.splice(f.index, 1)[0]); renderOutliner(ctx); } } }
       else if (e.key === 'Backspace' && e.currentTarget.textContent.trim() === '' && (!f.node.children || !f.node.children.length)) { if (tree.length === 1 && !tree[0].children.length) return; e.preventDefault(); f.list.splice(f.index, 1); renderOutliner(ctx); }
     }
-  /* ========== 手机版：卡片步骤连待办 + 日程/待办反向显示关联卡片 ========== */
+
+    /* ========== 手机版：卡片步骤连待办 + 日程/待办反向显示关联卡片 ========== */
     function unlinkCkTask(i) {
       if (state.editingChecklist[i]) {
         state.editingChecklist[i].taskId = '';
@@ -1528,19 +1591,6 @@
         renderCkList();
       }
     }
-
-    renderCkList = function() {
-      const box = document.getElementById('mcCkList');
-      if (!state.editingChecklist.length) { box.innerHTML = '<div style="font-size:12px;color:#9aa0b8;padding:4px 0;">无</div>'; return; }
-      const ro = state.cardEditMode ? '' : ' readonly';
-      box.innerHTML = '<table class="ck-table">' + state.editingChecklist.map(function(it, i) {
-        let tag = '';
-        if (it.eventId) tag = '<span class="l-chip l-chip-event" style="padding:2px 6px;font-size:10.5px;" onclick="openEventOverlay(\'' + esc(it.eventId) + '\')">📅 ' + esc(it.eventTitle || '日程') + '<b class="ck-del" style="margin-left:4px;" onclick="event.stopPropagation();unlinkCkEvent(' + i + ')">×</b></span>';
-        else if (it.taskId) tag = '<span class="l-chip" style="padding:2px 6px;font-size:10.5px;color:#2a7a56;border-color:#c5e6d7;" onclick="openTaskOverlay(\'' + esc(it.taskId) + '\',\'' + esc(it.taskListId || '') + '\')">✅ ' + esc(it.taskTitle || '待办') + '<b class="ck-del" style="margin-left:4px;" onclick="event.stopPropagation();unlinkCkTask(' + i + ')">×</b></span>';
-        else if (it.date) tag = '<span style="font-size:11px;color:#656b8a;">📅 ' + esc(it.date.slice(5)) + '</span>';
-        return '<tr class="' + (it.done ? 'done' : '') + '"><td style="width:28px;text-align:center;"><input type="checkbox" ' + (it.done ? 'checked' : '') + ' onchange="toggleCk(' + i + ')"></td><td><input type="text" value="' + esc(it.text) + '"' + ro + ' style="width:100%;border:none;background:transparent;padding:2px;" onchange="updateCkField(' + i + ',\'text\',this.value)">' + (tag ? '<div style="margin-top:2px;">' + tag + '</div>' : '') + '</td><td style="width:92px;text-align:right;white-space:nowrap;"><button type="button" class="btn-ghost ck-del" style="padding:1px 5px;font-size:11px;margin-right:2px;" onclick="openMobileLinkPicker(\'ckEvent\',' + i + ')">📅</button><button type="button" class="btn-ghost ck-del" style="padding:1px 5px;font-size:11px;margin-right:2px;" onclick="openMobileLinkPicker(\'ckTask\',' + i + ')">✅</button><button type="button" class="btn-danger ck-del" style="padding:1px 5px;font-size:11px;" onclick="removeCk(' + i + ')">×</button></td></tr>';
-      }).join('') + '</table>';
-    };
 
     const _origMRenderLinkPickerList = mRenderLinkPickerList;
     mRenderLinkPickerList = function() {
@@ -1616,7 +1666,8 @@
       _origOpenTaskOverlay_bl(taskId, listId);
       renderMobileBacklinkCards('mtLinkedCards', 'mtId', 'mTaskOverlay', 'task', taskId || '');
     };
-  /* ========== 手机版进度步骤：单符号 🔗 按钮 + 关联名称完整显示 ========== */
+
+    /* ========== 手机版进度步骤：单符号 🔗 按钮 + 完整显示 ========== */
     function openMobileCkUnifiedPicker(ckIdx) {
       const listBox = document.getElementById('mLpListBox');
       let tabBar = document.getElementById('mLpCkTabs');
@@ -1652,55 +1703,6 @@
       _origOpenMobileLinkPicker_u(type, ckIdx);
     };
 
-    renderCkList = function() {
-      const box = document.getElementById('mcCkList');
-      if (!state.editingChecklist.length) { box.innerHTML = '<div style="font-size:12px;color:#9aa0b8;padding:4px 0;">无</div>'; return; }
-      const ro = state.cardEditMode ? '' : ' readonly';
-      const fullChipStyle = 'padding:3px 7px;font-size:11.5px;white-space:normal;word-break:break-word;max-width:none;line-height:1.4;display:inline-flex;align-items:flex-start;';
-      box.innerHTML = '<table class="ck-table">' + state.editingChecklist.map(function(it, i) {
-        let tag = '';
-        if (it.eventId) tag = '<div style="margin-top:4px;"><span class="l-chip l-chip-event" style="' + fullChipStyle + '" onclick="openEventOverlay(\'' + esc(it.eventId) + '\')">📅&nbsp;' + esc(it.eventTitle || '日程') + '<b class="ck-del" style="margin-left:5px;flex-shrink:0;" onclick="event.stopPropagation();unlinkCkEvent(' + i + ')">×</b></span></div>';
-        else if (it.taskId) tag = '<div style="margin-top:4px;"><span class="l-chip" style="' + fullChipStyle + 'color:#2a7a56;border-color:#c5e6d7;" onclick="openTaskOverlay(\'' + esc(it.taskId) + '\',\'' + esc(it.taskListId || '') + '\')">✅&nbsp;' + esc(it.taskTitle || '待办') + '<b class="ck-del" style="margin-left:5px;flex-shrink:0;" onclick="event.stopPropagation();unlinkCkTask(' + i + ')">×</b></span></div>';
-        else if (it.date) tag = '<div style="margin-top:3px;font-size:11px;color:#656b8a;">📅 ' + esc(it.date.slice(5)) + '</div>';
-        const linkBtn = (!it.eventId && !it.taskId)
-          ? '<button type="button" class="btn-ghost ck-del" style="padding:1px 6px;font-size:11px;margin-right:3px;" onclick="openMobileCkUnifiedPicker(' + i + ')">🔗</button>'
-          : '';
-        return '<tr class="' + (it.done ? 'done' : '') + '">' +
-          '<td style="width:26px;text-align:center;vertical-align:top;padding-top:8px;"><input type="checkbox" ' + (it.done ? 'checked' : '') + ' onchange="toggleCk(' + i + ')"></td>' +
-          '<td style="vertical-align:top;"><input type="text" value="' + esc(it.text) + '"' + ro + ' style="width:100%;border:none;background:transparent;padding:2px;" onchange="updateCkField(' + i + ',\'text\',this.value)">' + tag + '</td>' +
-          '<td style="width:62px;text-align:right;vertical-align:top;white-space:nowrap;padding-top:6px;">' + linkBtn + '<button type="button" class="btn-danger ck-del" style="padding:1px 6px;font-size:11px;" onclick="removeCk(' + i + ')">×</button></td>' +
-        '</tr>';
-      }).join('') + '</table>';
-    };
-  /* ========== 手机版进度步骤：数量统计 + 完成自动沉底 + 调序 ========== */
-    const _origUpdatePct_ck = updatePct;
-    updatePct = function() {
-      if (state.editingProgMode === 'checklist') {
-        const total = state.editingChecklist.length;
-        const done = state.editingChecklist.filter(function(x) { return x.done; }).length;
-        const pct = total ? Math.round((done / total) * 100) : 0;
-        document.getElementById('mcPct').textContent = pct + '% · ' + done + '/' + total + ' 步';
-        return;
-      }
-      _origUpdatePct_ck();
-    };
-
-    toggleCk = function(idx) {
-      const it = state.editingChecklist[idx];
-      if (!it) return;
-      it.done = !it.done;
-      const moved = state.editingChecklist.splice(idx, 1)[0];
-      if (moved.done) {
-        state.editingChecklist.push(moved);
-      } else {
-        const firstDone = state.editingChecklist.findIndex(function(x) { return x.done; });
-        if (firstDone >= 0) state.editingChecklist.splice(firstDone, 0, moved);
-        else state.editingChecklist.push(moved);
-      }
-      renderCkList();
-      updatePct();
-    };
-
     function moveCkItem(idx, delta) {
       const to = idx + delta;
       if (to < 0 || to >= state.editingChecklist.length) return;
@@ -1708,49 +1710,27 @@
       state.editingChecklist.splice(to, 0, moved);
       renderCkList();
     }
-
-    renderCkList = function() {
-      const box = document.getElementById('mcCkList');
-      if (!state.editingChecklist.length) { box.innerHTML = '<div style="font-size:12px;color:#9aa0b8;padding:4px 0;">无</div>'; return; }
-      const ro = state.cardEditMode ? '' : ' readonly';
-      const fullChipStyle = 'padding:3px 7px;font-size:11.5px;white-space:normal;word-break:break-word;max-width:none;line-height:1.4;display:inline-flex;align-items:flex-start;';
-      box.innerHTML = '<table class="ck-table">' + state.editingChecklist.map(function(it, i) {
-        let tag = '';
-        if (it.eventId) tag = '<div style="margin-top:4px;"><span class="l-chip l-chip-event" style="' + fullChipStyle + '" onclick="openEventOverlay(\'' + esc(it.eventId) + '\')">📅&nbsp;' + esc(it.eventTitle || '日程') + '<b class="ck-del" style="margin-left:5px;flex-shrink:0;" onclick="event.stopPropagation();unlinkCkEvent(' + i + ')">×</b></span></div>';
-        else if (it.taskId) tag = '<div style="margin-top:4px;"><span class="l-chip" style="' + fullChipStyle + 'color:#2a7a56;border-color:#c5e6d7;" onclick="openTaskOverlay(\'' + esc(it.taskId) + '\',\'' + esc(it.taskListId || '') + '\')">✅&nbsp;' + esc(it.taskTitle || '待办') + '<b class="ck-del" style="margin-left:5px;flex-shrink:0;" onclick="event.stopPropagation();unlinkCkTask(' + i + ')">×</b></span></div>';
-        else if (it.date) tag = '<div style="margin-top:3px;font-size:11px;color:#656b8a;">📅 ' + esc(it.date.slice(5)) + '</div>';
-        const linkBtn = (!it.eventId && !it.taskId)
-          ? '<button type="button" class="btn-ghost ck-del" style="padding:1px 5px;font-size:11px;margin-right:2px;" onclick="openMobileCkUnifiedPicker(' + i + ')">🔗</button>'
-          : '';
-        return '<tr class="' + (it.done ? 'done' : '') + '">' +
-          '<td style="width:26px;text-align:center;vertical-align:top;padding-top:8px;"><input type="checkbox" ' + (it.done ? 'checked' : '') + ' onchange="toggleCk(' + i + ')"></td>' +
-          '<td style="vertical-align:top;"><input type="text" value="' + esc(it.text) + '"' + ro + ' style="width:100%;border:none;background:transparent;padding:2px;" onchange="updateCkField(' + i + ',\'text\',this.value)">' + tag + '</td>' +
-          '<td style="width:94px;text-align:right;vertical-align:top;white-space:nowrap;padding-top:6px;">' +
-            '<button type="button" class="btn-ghost ck-del" style="padding:1px 4px;font-size:10px;margin-right:2px;" onclick="moveCkItem(' + i + ',-1)">↑</button>' +
-            '<button type="button" class="btn-ghost ck-del" style="padding:1px 4px;font-size:10px;margin-right:2px;" onclick="moveCkItem(' + i + ',1)">↓</button>' +
-            linkBtn + '<button type="button" class="btn-danger ck-del" style="padding:1px 5px;font-size:11px;" onclick="removeCk(' + i + ')">×</button></td>' +
-        '</tr>';
-      }).join('') + '</table>';
-    };
-      /* ========== 手机版：双保险自动保存（本地防丢草稿 + 后台静默同步云端） ========== */
-    const M_DRAFT_KEY = 'lavender_mobile_draft_v1';
-    let _mDraftTimer = null, _mCloudTimer = null, _mAutoSaving = false;
+    /* ========== 手机版：安全防重复自动保存 ========== */
+    let _mCloudTimer = null, _mAutoSaving = false, _mManualLock = false;
 
     function buildNotePayloadFromUI() {
       const title = document.getElementById('mnTitle').value.trim();
       const content = serializeEditorContent('note');
       if (!title && !content) return null;
-      const oldId = document.getElementById('mnId').value;
+      const idEl = document.getElementById('mnId');
+      let finalId = (idEl.value || '').trim();
+      if (!finalId || finalId.indexOf('temp_') === 0) {
+        finalId = 'n_' + Date.now();
+        idEl.value = finalId;
+      }
       const cid = document.getElementById('mnCardId').value;
       const pnid = document.getElementById('mnParentNoteId').value;
       const rawTag = document.getElementById('mnTag').value.trim();
       const tagVal = cid ? ('__CARD__:' + cid) : (pnid ? ('__SUBNOTE__:' + pnid) : (window._editingShelfNote ? ('__SHELF__:' + rawTag) : rawTag));
       return {
-        id: (oldId && oldId.indexOf('temp_') !== 0) ? oldId : '',
-        tempId: oldId || ('temp_n_' + Date.now()),
-        cid: cid, pnid: pnid,
+        id: finalId, cid: cid, pnid: pnid,
         payload: {
-          id: (oldId && oldId.indexOf('temp_') !== 0) ? oldId : '',
+          id: finalId,
           title: title || '无标题', content: content,
           color: state.editingNoteColor || '#ffffff',
           pinned: document.getElementById('mnPinned').checked,
@@ -1767,15 +1747,23 @@
       const tarRaw = document.getElementById('mcTar').value;
       const tarVal = (tarRaw === '0') ? 0 : (Number(tarRaw) || 100);
       let pct = tarVal > 0 ? Math.min(100, Math.max(0, Math.round((curVal / tarVal) * 100))) : 0;
-      if (ckStr && state.editingChecklist.length) pct = Math.round((state.editingChecklist.filter(function(x) { return x.done; }).length / state.editingChecklist.length) * 100);
+      if (ckStr && state.editingChecklist.length) {
+        const active = state.editingChecklist.filter(function(x) { return !x.canceled; });
+        pct = active.length ? Math.round((active.filter(function(x) { return x.done; }).length / active.length) * 100) : 0;
+      }
       const allLinks = state.editingLinks.slice();
       const coverUrl = document.getElementById('mcParentId').value ? '' : document.getElementById('mcCoverUrl').value.trim();
       if (coverUrl) allLinks.push({ type: '__cover', url: coverUrl });
-      const oldId = document.getElementById('mcId').value;
+      const idEl = document.getElementById('mcId');
+      let finalId = (idEl.value || '').trim();
+      if (!finalId || finalId.indexOf('temp_') === 0) {
+        finalId = 'c_' + Date.now();
+        idEl.value = finalId;
+      }
       return {
-        tempId: oldId || ('temp_c_' + Date.now()), pct: pct,
+        id: finalId, pct: pct,
         payload: {
-          id: (oldId && oldId.indexOf('temp_') !== 0) ? oldId : '',
+          id: finalId,
           parentId: document.getElementById('mcParentId').value,
           category: document.getElementById('mcCat').value,
           subType: document.getElementById('mcSubType').value.trim(),
@@ -1788,24 +1776,6 @@
       };
     }
 
-    function saveMobileDraftNow() {
-      try {
-        const noteOpen = document.getElementById('mNoteOverlay').classList.contains('show') && state.noteEditMode;
-        const cardOpen = document.getElementById('mCardOverlay').classList.contains('show') && state.cardEditMode;
-        if (noteOpen) {
-          const data = buildNotePayloadFromUI();
-          if (data) localStorage.setItem(M_DRAFT_KEY, JSON.stringify({ kind: 'note', ts: Date.now(), data: data }));
-        } else if (cardOpen) {
-          const data = buildCardPayloadFromUI();
-          if (data) localStorage.setItem(M_DRAFT_KEY, JSON.stringify({ kind: 'card', ts: Date.now(), data: data }));
-        }
-      } catch (e) {}
-    }
-
-    function clearMobileDraft() {
-      try { localStorage.removeItem(M_DRAFT_KEY); } catch (e) {}
-    }
-
     function flashSaveBtn(btnId) {
       const btn = document.getElementById(btnId);
       if (!btn) return;
@@ -1815,49 +1785,40 @@
     }
 
     function silentAutoSaveMobile() {
-      if (_mAutoSaving) return;
+      if (_mAutoSaving || _mManualLock) return;
       const noteOpen = document.getElementById('mNoteOverlay').classList.contains('show') && state.noteEditMode;
       const cardOpen = document.getElementById('mCardOverlay').classList.contains('show') && state.cardEditMode;
       if (noteOpen) {
         const d = buildNotePayloadFromUI(); if (!d) return;
-        const localNote = Object.assign({ updatedAt: '刚刚' }, d.payload, { id: d.tempId });
-        const idx = state.notes.findIndex(function(x) { return x.id === d.tempId; });
+        const localNote = Object.assign({ updatedAt: '刚刚' }, d.payload);
+        const idx = state.notes.findIndex(function(x) { return x.id === d.id; });
         if (idx >= 0) state.notes[idx] = localNote; else state.notes.unshift(localNote);
-        document.getElementById('mnId').value = d.tempId;
         saveCache();
-        if (!navigator.onLine) { queueOfflineOp({ type: 'saveNote', payload: d.payload }); clearMobileDraft(); flashSaveBtn('mnSaveBtn'); return; }
+        if (!navigator.onLine) { queueOfflineOp({ type: 'saveNote', payload: d.payload }); flashSaveBtn('mnSaveBtn'); return; }
         _mAutoSaving = true;
         google.script.run.withSuccessHandler(function(saved) {
           _mAutoSaving = false;
-          const i = state.notes.findIndex(function(x) { return x.id === d.tempId || x.id === saved.id; });
+          const i = state.notes.findIndex(function(x) { return x.id === d.id || x.id === saved.id; });
           if (i >= 0) state.notes[i] = saved;
-          if (document.getElementById('mnId').value === d.tempId) document.getElementById('mnId').value = saved.id;
-          renderNotes(); if (d.cid) renderCardChildNotes(d.cid); saveCache(); clearMobileDraft(); flashSaveBtn('mnSaveBtn');
+          renderNotes(); if (d.cid) renderCardChildNotes(d.cid); saveCache(); flashSaveBtn('mnSaveBtn');
         }).withFailureHandler(function() { _mAutoSaving = false; }).saveNote(d.payload);
       } else if (cardOpen) {
         const d = buildCardPayloadFromUI(); if (!d) return;
-        const localCard = Object.assign({ progress: d.pct, updatedAt: '刚刚' }, d.payload, { id: d.tempId });
-        const idx = state.cards.findIndex(function(c) { return c.id === d.tempId; });
-        if (idx >= 0) state.cards[idx] = localCard; else state.cards.unshift(localCard);
-        document.getElementById('mcId').value = d.tempId;
+        upsertLocalCard(Object.assign({ progress: d.pct, updatedAt: '刚刚' }, d.payload));
         saveCache();
-        if (!navigator.onLine) { queueOfflineOp({ type: 'saveCard', payload: d.payload }); clearMobileDraft(); flashSaveBtn('mcSaveBtn'); return; }
+        if (!navigator.onLine) { queueOfflineOp({ type: 'saveCard', payload: d.payload }); flashSaveBtn('mcSaveBtn'); return; }
         _mAutoSaving = true;
         google.script.run.withSuccessHandler(function(saved) {
           _mAutoSaving = false;
-          const i = state.cards.findIndex(function(c) { return c.id === d.tempId || c.id === saved.id; });
-          if (i >= 0) state.cards[i] = saved;
-          if (document.getElementById('mcId').value === d.tempId) document.getElementById('mcId').value = saved.id;
-          renderBoard(); saveCache(); clearMobileDraft(); flashSaveBtn('mcSaveBtn');
+          if (saved && saved.id) upsertLocalCard(saved);
+          renderBoard(); saveCache(); flashSaveBtn('mcSaveBtn');
         }).withFailureHandler(function() { _mAutoSaving = false; }).saveCard(d.payload);
       }
     }
 
     function scheduleMobileAutoSave() {
-      clearTimeout(_mDraftTimer);
-      _mDraftTimer = setTimeout(saveMobileDraftNow, 500);
       clearTimeout(_mCloudTimer);
-      _mCloudTimer = setTimeout(silentAutoSaveMobile, 3500);
+      _mCloudTimer = setTimeout(silentAutoSaveMobile, 4000);
     }
 
     ['mNoteOverlay', 'mCardOverlay'].forEach(function(id) {
@@ -1865,64 +1826,25 @@
       if (el) el.addEventListener('input', scheduleMobileAutoSave);
     });
 
-    document.addEventListener('visibilitychange', function() {
-      if (document.visibilityState === 'hidden') { saveMobileDraftNow(); silentAutoSaveMobile(); }
-    });
-    window.addEventListener('pagehide', function() { saveMobileDraftNow(); });
+    const _origCloseOverlay_as = closeOverlay;
+    closeOverlay = function(id) {
+      if (id === 'mCardOverlay' || id === 'mNoteOverlay') clearTimeout(_mCloudTimer);
+      _origCloseOverlay_as(id);
+    };
 
     const _origSubmitNote_as = submitNote;
-    submitNote = function() { clearTimeout(_mCloudTimer); clearMobileDraft(); _origSubmitNote_as(); };
+    submitNote = function() { clearTimeout(_mCloudTimer); _origSubmitNote_as(); };
+
     const _origSubmitCard_as = submitCard;
-    submitCard = function() { clearTimeout(_mCloudTimer); clearMobileDraft(); _origSubmitCard_as(); };
-
-    // 网页意外刷新后，自动把刚才没来得及同步的草稿恢复进编辑器
-    setTimeout(function restoreMobileDraft() {
-      try {
-        const raw = localStorage.getItem(M_DRAFT_KEY); if (!raw) return;
-        const draft = JSON.parse(raw);
-        if (!draft || !draft.data || (Date.now() - draft.ts > 24 * 3600 * 1000)) { clearMobileDraft(); return; }
-        if (draft.kind === 'note') {
-          const p = draft.data.payload;
-          openNoteOverlay(p.id || null, true, draft.data.cid || '', draft.data.pnid || '');
-          document.getElementById('mnTitle').value = p.title || '';
-          loadContentIntoEditor('note', p.content || '');
-          pickNoteColor(p.color || '#ffffff');
-          silentAutoSaveMobile();
-        } else if (draft.kind === 'card') {
-          const p = draft.data.payload;
-          openCardOverlay(p.id || null, p.parentId || null, true);
-          document.getElementById('mcTitle').value = p.title || '';
-          loadContentIntoEditor('card', p.note || '');
-          silentAutoSaveMobile();
-        }
-      } catch (e) {}
-    }, 600);
-  /* ========== 手机版修复：创建卡片防重复提交 ========== */
-    let _mManualLock = false;
-
-    const _origSubmitCard_mDedup = submitCard;
     submitCard = function() {
       clearTimeout(_mCloudTimer);
-      clearTimeout(_mDraftTimer);
-      if (_mManualLock || _mAutoSaving) return;
-      const idEl = document.getElementById('mcId');
-      if (idEl && (!idEl.value || idEl.value.indexOf('temp_') === 0)) {
-        idEl.value = 'c_' + Date.now();
-      }
+      if (_mManualLock) return;
       _mManualLock = true;
-      setTimeout(function() { _mManualLock = false; }, 1200);
-      _origSubmitCard_mDedup();
+      setTimeout(function() { _mManualLock = false; }, 1000);
+      _origSubmitCard_as();
     };
 
-    const _origBuildCard_mDedup = buildCardPayloadFromUI;
-    buildCardPayloadFromUI = function() {
-      const idEl = document.getElementById('mcId');
-      if (idEl && (!idEl.value || idEl.value.indexOf('temp_') === 0)) {
-        idEl.value = 'c_' + Date.now();
-      }
-      return _origBuildCard_mDedup();
-    };
-  /* ========== 手机版快捷跳转：Calendar / Tasks / Drive ========== */
+    /* ========== 手机版快捷跳转：Calendar / Tasks / Drive ========== */
     (function addMobileExternalShortcuts() {
       function makeExtBtn(url, tip) {
         const a = document.createElement('a');
@@ -1934,13 +1856,10 @@
         a.textContent = '↗';
         return a;
       }
-
-      // 1. 周课表标题栏右侧
       const calHead = document.getElementById('mEvListTitle')?.parentNode;
       const calRight = calHead?.querySelector('div');
       if (calRight) calRight.insertBefore(makeExtBtn('https://calendar.google.com', '打开 Google Calendar'), calRight.firstChild);
 
-      // 2. Tasks 标题栏右侧
       const taskHead = document.getElementById('mTaskTabs')?.parentNode?.querySelector('.m-box-head');
       if (taskHead) {
         const btn = taskHead.querySelector('button');
@@ -1953,7 +1872,6 @@
         }
       }
 
-      // 3. 云端搜索栏右侧
       const driveSearchBar = document.getElementById('mDriveSearch')?.parentNode;
       if (driveSearchBar) {
         const a = makeExtBtn('https://drive.google.com', '打开 Google 云端硬盘');
@@ -1961,7 +1879,8 @@
         driveSearchBar.appendChild(a);
       }
     })();
-  /* ========== 手机版 Google Tasks：双日期 + 缩进层级显示 + 自动同步完成 ========== */
+
+    /* ========== 手机版 Google Tasks：双日期 + 缩进层级显示 ========== */
     (function upgradeMobileTaskOverlay() {
       const dueEl = document.getElementById('mtDue');
       if (!dueEl || document.getElementById('mtDeadline')) return;
@@ -2054,7 +1973,8 @@
         renderTasks(); renderCalendar(); saveCache(); setLoading(false);
       }).withFailureHandler(function() { setLoading(false); }).saveTaskDetail(state.activeTaskListId, payload);
     };
-  /* ========== 手机版：卡片独立“隐藏进度”开关 ========== */
+
+    /* ========== 手机版：卡片独立“隐藏进度”开关 ========== */
     function hasHideProgFlagM(raw) {
       return parseCardLinks(raw).some(function(x) { return x.type === '__hideProg'; });
     }
@@ -2079,19 +1999,9 @@
       _origOpenCardOverlay_mhp(cardId, presetParentId, startEdit);
       const cb = document.getElementById('mcHideProg');
       if (!cb) return;
-      const c = cardId ? state.cards.find(function(x) { return x.id === cardId; }) : null;
+      const c = cardId ? state.cards.find(function(x) { return String(x.id).trim() === String(cardId).trim(); }) : null;
       cb.checked = c ? hasHideProgFlagM(c.linkUrl) : false;
       updatePct();
-    };
-
-    const _origUpdatePct_mhp = updatePct;
-    updatePct = function() {
-      const cb = document.getElementById('mcHideProg');
-      if (cb && cb.checked) {
-        document.getElementById('mcPct').textContent = '已隐藏';
-        return;
-      }
-      _origUpdatePct_mhp();
     };
 
     const _origRenderBoard_mhp = renderBoard;
@@ -2129,7 +2039,8 @@
       state.editingLinks = state.editingLinks.filter(function(x) { return x.type !== '__hideProg'; });
       return res;
     };
-  /* ========== 手机版：卡片封面补全显示关联连接按钮 ========== */
+
+    /* ========== 手机版：卡片封面补全显示关联连接按钮 ========== */
     const _origRenderBoard_links = renderBoard;
     renderBoard = function() {
       _origRenderBoard_links();
@@ -2167,7 +2078,8 @@
         });
       });
     };
-  /* ========== 手机版：点点/序列上下调序 + 自设非日程关联符号 ========== */
+
+    /* ========== 手机版：点点/序列上下调序 + 自设非日程关联符号 ========== */
     function moveWfNodeM(ctx, id, delta) {
       const f = findWfNode(getWfTree(ctx), id);
       if (!f) return;
@@ -2243,7 +2155,8 @@
         });
       });
     };
-  /* ========== 手机版：1. 记住缩进收回状态 + 2. 复制自动带缩进 ========== */
+
+    /* ========== 手机版：记住缩进收回状态 + 复制自动带缩进 ========== */
     const WF_COLLAPSE_KEY_M = 'lavender_wf_collapsed_v1';
     function getWfCollapseMapM() { try { return JSON.parse(localStorage.getItem(WF_COLLAPSE_KEY_M) || '{}'); } catch (e) { return {}; } }
     function saveWfCollapseMapM(m) { try { localStorage.setItem(WF_COLLAPSE_KEY_M, JSON.stringify(m)); } catch (e) {} }
@@ -2310,7 +2223,8 @@
       e.preventDefault();
       e.clipboardData.setData('text/plain', out);
     });
-  /* ========== 手机版：仅同步电脑端的便签排序（无拖拽） ========== */
+
+    /* ========== 手机版：同步电脑端的便签排序 ========== */
     function getQuickNoteOrderM() {
       const cfg = (state.notes || []).find(function(n) { return n && n.tag === '__SYS_SHELF_ORDER__'; });
       if (cfg && cfg.content) {
@@ -2336,7 +2250,7 @@
       }
       _origRenderNotes_mSync.apply(this, arguments);
     };
-  /* ========== 手机版：卡片笔记/普通笔记双向关联（关联笔记 + 被关联框框） ========== */
+    /* ========== 手机版：笔记双向关联 ========== */
     function getNoteLinksMapM() {
       const cfg = (state.notes || []).find(function(n) { return n && n.tag === '__SYS_NOTE_LINKS__'; });
       if (cfg && cfg.content) { try { return JSON.parse(cfg.content) || {}; } catch (e) {} }
@@ -2499,7 +2413,8 @@
       _origSetNoteEditMode_mRel(isEdit);
       renderMobileNoteRelations();
     };
-  /* ========== 手机版：卡片内直接关联笔记（按钮并排在知识库旁） + 修复被关联重复 ========== */
+
+    /* ========== 手机版：卡片内直接关联笔记 ========== */
     (function injectCardNoteLinkBtnM() {
       const chips = document.getElementById('mcLinkedChips');
       if (!chips || document.getElementById('mcAddNoteLinkBtn')) return;
@@ -2510,9 +2425,9 @@
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.id = 'mcAddNoteLinkBtn';
-      btn.className = kbBtn ? kbBtn.className : 'btn-ghost edit-only';
-      if (!btn.classList.contains('edit-only')) btn.classList.add('edit-only');
-      btn.textContent = '📝 笔记';
+      btn.className = 'pill-btn edit-only';
+      btn.style.cssText = 'padding:3px 8px;font-size:11.5px;';
+      btn.textContent = '✧';
       btn.onclick = toggleCardNotePickerM;
 
       if (kbBtn && kbBtn.parentNode) {
@@ -2625,9 +2540,9 @@
       div.innerHTML = '<label style="margin-bottom:4px;color:#424ea3;">🗂️ 被卡片关联 (' + backCards.length + ')</label><div class="linked-chips">' + cardChipsHtml + '</div>';
       box.appendChild(div);
     };
-  /* ========== 手机版：知识库完整支持（+上架 / ✏️编辑页数与封面色 / 封面百分比） ========== */
+
+    /* ========== 手机版：知识库完整支持（上架 / 编辑页数与封面色 / 封面百分比） ========== */
     (function setupMobileBooksFull() {
-      let _mBpSaveTimer = null;
       let _mBookCandidates = [];
       let _mEditBookColor = '#ebeefc';
       const BOOK_COLORS = ['#dce7fc', '#ebeefc', '#f3e8ff', '#e6f4ea', '#fce8ef', '#fef7e0'];
@@ -2645,7 +2560,6 @@
             } else {
               const tNew = Number(incoming.ts) || 0;
               const tOld = Number(prev.ts) || 0;
-              // 时间戳更新的优先；都没有时间戳时，进度非 0 的优先覆盖 0
               if (tNew > tOld || (tNew === tOld && (Number(incoming.cur) || 0) >= (Number(prev.cur) || 0))) {
                 merged[k] = incoming;
               }
@@ -2660,6 +2574,7 @@
         });
         return merged;
       }
+
       function saveBookPagesMapM(map) {
         try { localStorage.setItem('lavender_book_pages_v1', JSON.stringify(map)); } catch (e) {}
         const contentStr = JSON.stringify(map);
@@ -2883,7 +2798,6 @@
         const body = document.getElementById('mBoardBody');
         if (!body) return;
 
-        // 1. 顶部加“+ 上架”按钮
         if (!document.getElementById('mAddBookTopBtn')) {
           const bar = document.createElement('div');
           bar.style.cssText = 'display:flex;justify-content:flex-end;margin-bottom:8px;';
@@ -2891,83 +2805,80 @@
           body.insertBefore(bar, body.firstChild);
         }
 
-        // 2. 给每本书补上“✏️”编辑按钮 + 右上角“XX%”进度标签
         const map = getBookPagesMapM();
-        const allBoxes = Array.from(body.querySelectorAll('div')).filter(function(el) {
-          return el.offsetHeight >= 80 && el.offsetWidth >= 70;
-        });
+        body.querySelectorAll('.book-card').forEach(function(card) {
+          const bid = card.getAttribute('data-book-id');
+          const b = (state.books || []).find(function(x) { return x.id === bid; });
+          if (!b) return;
+          card.style.position = 'relative';
 
-        (state.books || []).forEach(function(b) {
-          const matched = allBoxes.filter(function(el) { return (el.textContent || '').indexOf(b.title) >= 0; });
-          const covers = matched.filter(function(el) {
-            return !matched.some(function(other) { return other !== el && el.contains(other); });
-          });
-          covers.forEach(function(card) {
-            if (getComputedStyle(card).position === 'static') card.style.position = 'relative';
+          if (!card.querySelector('.m-bk-edit-btn')) {
+            const eb = document.createElement('button');
+            eb.type = 'button';
+            eb.className = 'm-bk-edit-btn';
+            eb.textContent = '✏️';
+            eb.style.cssText = 'position:absolute;bottom:7px;left:10px;width:24px;height:20px;border:1px solid #d5daf0;background:#fff;border-radius:6px;font-size:10.5px;display:flex;align-items:center;justify-content:center;cursor:pointer;z-index:3;padding:0;';
+            eb.onclick = function(e) { e.stopPropagation(); openMobileEditBook(b.id); };
+            card.appendChild(eb);
+          }
 
-            // ✏️ 编辑按钮（放在左下角，不挡住右下角的 ↗）
-            if (!card.querySelector('.m-bk-edit-btn')) {
-              const eb = document.createElement('button');
-              eb.type = 'button';
-              eb.className = 'm-bk-edit-btn';
-              eb.textContent = '✏️';
-              eb.style.cssText = 'position:absolute;bottom:8px;left:10px;width:26px;height:22px;border:1px solid #d5daf0;background:#fff;border-radius:6px;font-size:11px;display:flex;align-items:center;justify-content:center;cursor:pointer;z-index:3;padding:0;';
-              eb.onclick = function(e) { e.stopPropagation(); openMobileEditBook(b.id); };
-              card.appendChild(eb);
+          const oldPct = card.querySelector('.bp-shelf-pct');
+          if (oldPct) oldPct.remove();
+          const rec = map[b.id] || map[b.title];
+          const pagePct = (rec && rec.total > 0) ? Math.min(100, Math.round(((rec.cur || 0) / rec.total) * 100)) : 0;
+          const pct = b.isFinished ? 100 : Math.max(pagePct, Number(b.progress) || 0);
+          if (pct > 0 || (rec && rec.total)) {
+            const tag = document.createElement('span');
+            tag.className = 'bp-shelf-pct';
+            tag.style.cssText = 'position:absolute;top:7px;right:7px;font-size:10px;font-weight:700;color:#5b68c4;background:#ece9fc;padding:1px 5px;border-radius:8px;pointer-events:none;z-index:2;';
+            tag.textContent = pct + '%';
+            card.appendChild(tag);
+          }
+
+          const oldPages = card.querySelector('.bp-shelf-pages');
+          if (oldPages) oldPages.remove();
+          if (rec && rec.total && Number(rec.total) > 0) {
+            const tot = Number(rec.total);
+            const cur = b.isFinished ? tot : Math.min(tot, Math.max(0, Number(rec.cur) || 0));
+            const actions = card.querySelector('.book-actions');
+            if (actions && actions.parentNode) {
+              const el = document.createElement('div');
+              el.className = 'bp-shelf-pages';
+              el.style.cssText = 'font-size:10px;font-weight:700;color:' + (b.isFinished ? '#2a7a56' : '#424ea3') + ';background:rgba(255,255,255,0.82);border:1px solid rgba(188,197,232,0.75);border-radius:5px;padding:1px 4px;margin-top:3px;text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;';
+              el.textContent = cur + '/' + tot + ' 页';
+              actions.parentNode.insertBefore(el, actions);
             }
-
-            // 右上角 XX% 标签
-            const oldPct = card.querySelector('.bp-shelf-pct');
-            if (oldPct) oldPct.remove();
-            const rec = map[b.id] || map[b.title];
-            const pagePct = (rec && rec.total > 0) ? Math.min(100, Math.round(((rec.cur || 0) / rec.total) * 100)) : 0;
-            const pct = b.isFinished ? 100 : Math.max(pagePct, Number(b.progress) || 0);
-            if (pct > 0 || (rec && rec.total)) {
-              const tag = document.createElement('span');
-              tag.className = 'bp-shelf-pct';
-              tag.style.cssText = 'position:absolute;top:8px;right:8px;font-size:10.5px;font-weight:700;color:#5b68c4;background:#ece9fc;padding:1px 6px;border-radius:8px;pointer-events:none;z-index:2;';
-              tag.textContent = pct + '%';
-              card.appendChild(tag);
-            }
-          });
+          }
         });
       }
 
       const _origRenderBoard_mBk = renderBoard;
       renderBoard = function() {
         _origRenderBoard_mBk();
-        setTimeout(enhanceMobileShelfUI, 30);
+        setTimeout(enhanceMobileShelfUI, 20);
       };
       setTimeout(enhanceMobileShelfUI, 600);
     })();
-  /* ========== 手机版：笔记段落内插图（相册选图/拍照，自动压缩上传） ========== */
+
+    /* ========== 手机版：笔记段落内插图 ========== */
     (function setupMobileNoteImages() {
       if (!document.getElementById('noteImgStyleM')) {
         const st = document.createElement('style');
         st.id = 'noteImgStyleM';
-        st.textContent =
-          '#mNoteOverlay img.note-inline-img { max-width:100%; height:auto; border-radius:8px; margin:8px 0; display:block; box-shadow:0 2px 8px rgba(56,65,130,0.1); }';
+        st.textContent = '#mNoteOverlay img.note-inline-img { max-width:100%; height:auto; border-radius:8px; margin:8px 0; display:block; box-shadow:0 2px 8px rgba(56,65,130,0.1); }';
         document.head.appendChild(st);
       }
-
       let _savedRangeM = null;
-
       function getEditorElM() {
         const ov = document.getElementById('mNoteOverlay');
-        if (!ov) return null;
-        return ov.querySelector('[contenteditable="true"]') || ov.querySelector('.note-editor, #mnContent');
+        return ov ? ov.querySelector('[contenteditable="true"]') : null;
       }
-
       function saveSelectionM() {
-        const ed = getEditorElM();
-        const sel = window.getSelection();
+        const ed = getEditorElM(), sel = window.getSelection();
         if (!ed || !sel || !sel.rangeCount) return;
         const r = sel.getRangeAt(0);
-        if (ed.contains(r.commonAncestorContainer)) {
-          _savedRangeM = r.cloneRange();
-        }
+        if (ed.contains(r.commonAncestorContainer)) _savedRangeM = r.cloneRange();
       }
-
       function compressImageFileM(file, callback) {
         const reader = new FileReader();
         reader.onload = function(e) {
@@ -2986,13 +2897,11 @@
         };
         reader.readAsDataURL(file);
       }
-
       function uploadAndInsertImageM(file) {
         const ed = getEditorElM();
         if (!ed || !state.noteEditMode) return;
         const placeholderId = 'm_img_up_' + Date.now() + '_' + Math.floor(Math.random() * 1000);
         const placeholderHtml = '<span id="' + placeholderId + '" style="display:inline-block;padding:2px 8px;margin:4px 0;background:#ece9fc;color:#5b68c4;border-radius:6px;font-size:12px;">🖼️ 图片上传中...</span>';
-
         ed.focus();
         const sel = window.getSelection();
         if (_savedRangeM && ed.contains(_savedRangeM.commonAncestorContainer)) {
@@ -3000,104 +2909,70 @@
           sel.addRange(_savedRangeM);
         }
         document.execCommand('insertHTML', false, placeholderHtml);
-
         compressImageFileM(file, function(base64) {
-          google.script.run
-            .withSuccessHandler(function(res) {
-              const ph = document.getElementById(placeholderId);
-              if (res && res.url) {
-                const img = document.createElement('img');
-                img.src = res.url;
-                img.className = 'note-inline-img';
-                img.alt = file.name || 'image';
-                img.setAttribute('onerror', "this.onerror=null;this.src='https://drive.google.com/thumbnail?id=" + res.id + "&sz=w1600'");
-                if (ph && ph.parentNode) ph.parentNode.replaceChild(img, ph);
-                else ed.appendChild(img);
-                ed.dispatchEvent(new Event('input', { bubbles: true }));
-              } else if (ph) {
-                ph.remove();
-              }
-            })
-            .withFailureHandler(function() {
-              const ph = document.getElementById(placeholderId);
-              if (ph) ph.remove();
-              alert('图片上传失败，请稍后重试');
-            })
-            .uploadNoteImage(base64, file.name || ('img_' + Date.now() + '.jpg'));
+          google.script.run.withSuccessHandler(function(res) {
+            const ph = document.getElementById(placeholderId);
+            if (res && res.url) {
+              const img = document.createElement('img');
+              img.src = res.url; img.className = 'note-inline-img'; img.alt = file.name || 'image';
+              img.setAttribute('onerror', "this.onerror=null;this.src='https://drive.google.com/thumbnail?id=" + res.id + "&sz=w1600'");
+              if (ph && ph.parentNode) ph.parentNode.replaceChild(img, ph); else ed.appendChild(img);
+              ed.dispatchEvent(new Event('input', { bubbles: true }));
+            } else if (ph) ph.remove();
+          }).withFailureHandler(function() {
+            const ph = document.getElementById(placeholderId);
+            if (ph) ph.remove();
+            alert('图片上传失败，请稍后重试');
+          }).uploadNoteImage(base64, file.name || ('img_' + Date.now() + '.jpg'));
         });
       }
-
       function ensureImgBtnM() {
-        const ov = document.getElementById('mNoteOverlay');
-        const ed = getEditorElM();
+        const ov = document.getElementById('mNoteOverlay'), ed = getEditorElM();
         if (!ov || !ed || !ed.parentNode) return;
         let wrap = document.getElementById('mnImgUploadWrap');
         if (!wrap) {
           wrap = document.createElement('div');
           wrap.id = 'mnImgUploadWrap';
           wrap.style.cssText = 'display:none;align-items:center;gap:8px;margin-bottom:6px;';
-          wrap.innerHTML =
-            '<button type="button" class="btn-ghost" style="padding:4px 10px;font-size:12px;" id="mnInsertImgBtn">🖼️ 插图</button>' +
-            '<input type="file" id="mnImgFileInput" accept="image/*" style="display:none;">';
+          wrap.innerHTML = '<button type="button" class="btn-ghost" style="padding:4px 10px;font-size:12px;" id="mnInsertImgBtn">🖼️ 插图</button><input type="file" id="mnImgFileInput" accept="image/*" style="display:none;">';
           ed.parentNode.insertBefore(wrap, ed);
-
-          const btn = wrap.querySelector('#mnInsertImgBtn');
-          const inp = wrap.querySelector('#mnImgFileInput');
+          const btn = wrap.querySelector('#mnInsertImgBtn'), inp = wrap.querySelector('#mnImgFileInput');
           btn.addEventListener('touchstart', saveSelectionM, { passive: true });
           btn.addEventListener('mousedown', function(e) { e.preventDefault(); saveSelectionM(); });
           btn.addEventListener('click', function() { inp.value = ''; inp.click(); });
-          inp.addEventListener('change', function() {
-            if (inp.files && inp.files[0]) uploadAndInsertImageM(inp.files[0]);
-          });
+          inp.addEventListener('change', function() { if (inp.files && inp.files[0]) uploadAndInsertImageM(inp.files[0]); });
         }
         wrap.style.display = state.noteEditMode ? 'flex' : 'none';
       }
-
       document.addEventListener('keyup', saveSelectionM);
       document.addEventListener('touchend', saveSelectionM, { passive: true });
-
       const _origOpenNote_imgM = openNoteOverlay;
-      openNoteOverlay = function() {
-        _origOpenNote_imgM.apply(this, arguments);
-        setTimeout(ensureImgBtnM, 30);
-      };
+      openNoteOverlay = function() { _origOpenNote_imgM.apply(this, arguments); setTimeout(ensureImgBtnM, 30); };
       const _origSetEdit_imgM = setNoteEditMode;
-      setNoteEditMode = function() {
-        _origSetEdit_imgM.apply(this, arguments);
-        setTimeout(ensureImgBtnM, 30);
-      };
+      setNoteEditMode = function() { _origSetEdit_imgM.apply(this, arguments); setTimeout(ensureImgBtnM, 30); };
     })();
-  /* ========== 手机版：卡片底部笔记区 段落插图支持 ========== */
+
+    /* ========== 手机版：卡片底部笔记区段落插图 ========== */
     (function setupCardInlineImagesM() {
       if (!document.getElementById('cardImgStyleM')) {
         const st = document.createElement('style');
         st.id = 'cardImgStyleM';
-        st.textContent =
-          '#mCardOverlay img.note-inline-img { max-width:100%; height:auto; border-radius:8px; margin:8px 0; display:block; box-shadow:0 2px 8px rgba(56,65,130,0.1); }';
+        st.textContent = '#mCardOverlay img.note-inline-img { max-width:100%; height:auto; border-radius:8px; margin:8px 0; display:block; box-shadow:0 2px 8px rgba(56,65,130,0.1); }';
         document.head.appendChild(st);
       }
-
       let _cSavedRangeM = null;
-
       function getCardNoteEditorM() {
         const ov = document.getElementById('mCardOverlay');
         if (!ov) return null;
-        const eds = Array.from(ov.querySelectorAll('[contenteditable]')).filter(function(el) {
-          return !el.closest('#mcCardNotePickerWrap');
-        });
+        const eds = Array.from(ov.querySelectorAll('[contenteditable]')).filter(function(el) { return !el.closest('#mcCardNotePickerWrap'); });
         return eds.length ? eds[eds.length - 1] : null;
       }
-
       function saveCardSelM() {
-        const ed = getCardNoteEditorM();
-        const sel = window.getSelection();
+        const ed = getCardNoteEditorM(), sel = window.getSelection();
         if (!ed || !sel || !sel.rangeCount) return;
         const r = sel.getRangeAt(0);
-        if (ed.contains(r.commonAncestorContainer)) {
-          _cSavedRangeM = r.cloneRange();
-        }
+        if (ed.contains(r.commonAncestorContainer)) _cSavedRangeM = r.cloneRange();
       }
-
       function compressImgM(file, cb) {
         const reader = new FileReader();
         reader.onload = function(e) {
@@ -3116,13 +2991,11 @@
         };
         reader.readAsDataURL(file);
       }
-
       function uploadAndInsertCardImgM(file) {
         const ed = getCardNoteEditorM();
         if (!ed || ed.getAttribute('contenteditable') !== 'true') return;
         const phId = 'mc_img_up_' + Date.now() + '_' + Math.floor(Math.random() * 1000);
         const phHtml = '<span id="' + phId + '" style="display:inline-block;padding:2px 8px;margin:4px 0;background:#ece9fc;color:#5b68c4;border-radius:6px;font-size:12px;">🖼️ 图片上传中...</span>';
-
         ed.focus();
         const sel = window.getSelection();
         if (_cSavedRangeM && ed.contains(_cSavedRangeM.commonAncestorContainer)) {
@@ -3130,33 +3003,23 @@
           sel.addRange(_cSavedRangeM);
         }
         document.execCommand('insertHTML', false, phHtml);
-
         compressImgM(file, function(base64) {
-          google.script.run
-            .withSuccessHandler(function(res) {
-              const ph = document.getElementById(phId);
-              if (res && res.url) {
-                const img = document.createElement('img');
-                img.src = res.url;
-                img.className = 'note-inline-img';
-                img.alt = file.name || 'image';
-                img.setAttribute('onerror', "this.onerror=null;this.src='https://drive.google.com/thumbnail?id=" + res.id + "&sz=w1600'");
-                if (ph && ph.parentNode) ph.parentNode.replaceChild(img, ph);
-                else ed.appendChild(img);
-                ed.dispatchEvent(new Event('input', { bubbles: true }));
-              } else if (ph) {
-                ph.remove();
-              }
-            })
-            .withFailureHandler(function() {
-              const ph = document.getElementById(phId);
-              if (ph) ph.remove();
-              alert('图片上传失败，请稍后重试');
-            })
-            .uploadNoteImage(base64, file.name || ('card_img_' + Date.now() + '.jpg'));
+          google.script.run.withSuccessHandler(function(res) {
+            const ph = document.getElementById(phId);
+            if (res && res.url) {
+              const img = document.createElement('img');
+              img.src = res.url; img.className = 'note-inline-img'; img.alt = file.name || 'image';
+              img.setAttribute('onerror', "this.onerror=null;this.src='https://drive.google.com/thumbnail?id=" + res.id + "&sz=w1600'");
+              if (ph && ph.parentNode) ph.parentNode.replaceChild(img, ph); else ed.appendChild(img);
+              ed.dispatchEvent(new Event('input', { bubbles: true }));
+            } else if (ph) ph.remove();
+          }).withFailureHandler(function() {
+            const ph = document.getElementById(phId);
+            if (ph) ph.remove();
+            alert('图片上传失败，请稍后重试');
+          }).uploadNoteImage(base64, file.name || ('card_img_' + Date.now() + '.jpg'));
         });
       }
-
       function ensureCardImgBtnM() {
         const ed = getCardNoteEditorM();
         if (!ed || !ed.parentNode) return;
@@ -3166,51 +3029,30 @@
           wrap.id = 'mcImgUploadWrap';
           wrap.className = 'edit-only';
           wrap.style.cssText = 'display:flex;align-items:center;gap:8px;margin:4px 0 6px;';
-          wrap.innerHTML =
-            '<button type="button" class="btn-ghost" style="padding:3px 9px;font-size:12px;" id="mcInsertImgBtn">🖼️ 插图</button>' +
-            '<input type="file" id="mcImgFileInput" accept="image/*" style="display:none;">';
+          wrap.innerHTML = '<button type="button" class="btn-ghost" style="padding:3px 9px;font-size:12px;" id="mcInsertImgBtn">🖼️ 插图</button><input type="file" id="mcImgFileInput" accept="image/*" style="display:none;">';
           ed.parentNode.insertBefore(wrap, ed);
-
-          const btn = wrap.querySelector('#mcInsertImgBtn');
-          const inp = wrap.querySelector('#mcImgFileInput');
+          const btn = wrap.querySelector('#mcInsertImgBtn'), inp = wrap.querySelector('#mcImgFileInput');
           btn.addEventListener('touchstart', saveCardSelM, { passive: true });
           btn.addEventListener('mousedown', function(e) { e.preventDefault(); saveCardSelM(); });
           btn.addEventListener('click', function() { inp.value = ''; inp.click(); });
-          inp.addEventListener('change', function() {
-            if (inp.files && inp.files[0]) uploadAndInsertCardImgM(inp.files[0]);
-          });
+          inp.addEventListener('change', function() { if (inp.files && inp.files[0]) uploadAndInsertCardImgM(inp.files[0]); });
         }
         wrap.style.display = (ed.getAttribute('contenteditable') === 'true') ? 'flex' : 'none';
       }
-
       document.addEventListener('keyup', saveCardSelM);
-      document.addEventListener('touchend', function() {
-        saveCardSelM();
-        setTimeout(ensureCardImgBtnM, 60);
-      }, { passive: true });
-      document.addEventListener('click', function() {
-        setTimeout(ensureCardImgBtnM, 60);
-      });
-
-      if (typeof openCardOverlay === 'function') {
-        const _origOpenCard_imgM = openCardOverlay;
-        openCardOverlay = function() {
-          _origOpenCard_imgM.apply(this, arguments);
-          setTimeout(ensureCardImgBtnM, 60);
-        };
-      }
+      document.addEventListener('touchend', function() { saveCardSelM(); setTimeout(ensureCardImgBtnM, 60); }, { passive: true });
+      document.addEventListener('click', function() { setTimeout(ensureCardImgBtnM, 60); });
+      const _origOpenCard_imgM = openCardOverlay;
+      openCardOverlay = function() { _origOpenCard_imgM.apply(this, arguments); setTimeout(ensureCardImgBtnM, 60); };
     })();
-  /* ========== 手机版：月历日期背景色（长按手动改色 + 全天日程自动浅色，仅限月历） ========== */
+
+    /* ========== 手机版：月历日期背景色 ========== */
     (function setupMonthCalDayBgM() {
       const MANUAL_COLORS = [
-        { name: '蓝紫', hex: '#eceffc' },
-        { name: '薰衣草', hex: '#f3ebfc' },
-        { name: '薄荷绿', hex: '#eaf6ee' },
-        { name: '樱花粉', hex: '#fceef3' },
-        { name: '暖鹅黄', hex: '#fdf6e3' },
-        { name: '浅灰蓝', hex: '#edf2f7' }
+        { name: '蓝紫', hex: '#eceffc' }, { name: '薰衣草', hex: '#f3ebfc' },
+        { name: '薄荷绿', hex: '#eaf6ee' }, { name: '樱花粉', hex: '#fceef3' },
+        { name: '暖鹅黄', hex: '#fdf6e3' }, { name: '浅灰蓝', hex: '#edf2f7' }
       ];
-
       function getCalBgMapM() {
         const merged = {};
         try { Object.assign(merged, JSON.parse(localStorage.getItem('lavender_cal_day_bg_v1') || '{}')); } catch (e) {}
@@ -3221,30 +3063,21 @@
         });
         return merged;
       }
-
       function saveCalBgMapM(map) {
         try { localStorage.setItem('lavender_cal_day_bg_v1', JSON.stringify(map)); } catch (e) {}
         let cfg = (state.notes || []).find(function(n) { return n && n.tag === '__SYS_CAL_DAY_BG__'; });
         const contentStr = JSON.stringify(map);
-        if (cfg) {
-          cfg.content = contentStr;
-        } else {
+        if (cfg) cfg.content = contentStr;
+        else {
           cfg = { id: '', title: '__SYS_CAL_DAY_BG__', content: contentStr, color: '#ffffff', pinned: false, tag: '__SYS_CAL_DAY_BG__', archived: false };
           state.notes.push(cfg);
         }
         saveCache();
         if (navigator.onLine) {
-          google.script.run.withSuccessHandler(function(saved) {
-            if (saved && saved.id) cfg.id = saved.id;
-            saveCache();
-          }).saveNote({
-            id: (cfg.id && cfg.id.indexOf('temp_') !== 0) ? cfg.id : '',
-            title: '__SYS_CAL_DAY_BG__', content: contentStr,
-            color: '#ffffff', pinned: false, tag: '__SYS_CAL_DAY_BG__', archived: false
-          });
+          google.script.run.withSuccessHandler(function(saved) { if (saved && saved.id) cfg.id = saved.id; saveCache(); })
+            .saveNote({ id: (cfg.id && cfg.id.indexOf('temp_') !== 0) ? cfg.id : '', title: '__SYS_CAL_DAY_BG__', content: contentStr, color: '#ffffff', pinned: false, tag: '__SYS_CAL_DAY_BG__', archived: false });
         }
       }
-
       function lightenHex(hex, ratio) {
         if (!hex || typeof hex !== 'string' || hex.indexOf('#') !== 0) return '#eef0fc';
         let h = hex.replace('#', '');
@@ -3253,49 +3086,35 @@
         const r = parseInt(h.slice(0, 2), 16), g = parseInt(h.slice(2, 4), 16), b = parseInt(h.slice(4, 6), 16);
         return 'rgb(' + Math.round(255 - (255 - r) * ratio) + ',' + Math.round(255 - (255 - g) * ratio) + ',' + Math.round(255 - (255 - b) * ratio) + ')';
       }
-
       function getAllDayMapM() {
         const map = {};
-        const events = state.calendar || state.events || state.calEvents || [];
-        events.forEach(function(ev) {
+        (state.calendar || []).forEach(function(ev) {
           if (!ev || !ev.isAllDay) return;
-          const dateStr = String(ev.dateKey || ev.date || ev.startDate || ev.start || '').slice(0, 10);
+          const dateStr = String(ev.dateKey || '').slice(0, 10);
           if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return;
-          const baseColor = ev.color || ev.calendarColor || ev.bgColor || '#99a3da';
-          if (!map[dateStr]) map[dateStr] = lightenHex(baseColor, 0.24);
+          if (!map[dateStr]) map[dateStr] = lightenHex(ev.color || '#99a3da', 0.24);
         });
         return map;
       }
-
       function extractCellDate(el) {
-        const ds = el.getAttribute('data-date') || el.dataset?.date || '';
-        if (/^\d{4}-\d{2}-\d{2}$/.test(ds)) return ds;
         const oc = el.getAttribute('onclick') || '';
         const m = oc.match(/(\d{4}-\d{2}-\d{2})/);
         return m ? m[1] : '';
       }
-
       function applyMonthCalBgM() {
-        if (state.calView && state.calView !== 'month') return;
-        const cells = Array.from(document.querySelectorAll('[data-date], [onclick*="-"]')).filter(function(el) {
-          const d = extractCellDate(el);
-          return !!d && el.offsetWidth > 18 && el.offsetHeight > 18;
-        });
-        if (cells.length < 28) return;
-
-        const manualMap = getCalBgMapM();
-        const allDayMap = getAllDayMapM();
-
+        const cells = Array.from(document.querySelectorAll('#mMiniCal .mc-day[onclick*="-"]'));
+        if (!cells.length) return;
+        const manualMap = getCalBgMapM(), allDayMap = getAllDayMapM(), todayKey = toDateKey(new Date());
         cells.forEach(function(cell) {
           const dateStr = extractCellDate(cell);
           if (!dateStr) return;
           cell.dataset.calBgDate = dateStr;
+          if (dateStr === todayKey) return;
           if (manualMap[dateStr]) cell.style.backgroundColor = manualMap[dateStr];
           else if (allDayMap[dateStr]) cell.style.backgroundColor = allDayMap[dateStr];
           else cell.style.backgroundColor = '';
         });
       }
-
       function openDayBgPickerM(dateStr) {
         let pop = document.getElementById('calDayBgModalM');
         if (!pop) {
@@ -3309,37 +3128,28 @@
           '<div style="background:#fff;border-radius:14px;padding:14px 16px;width:100%;max-width:300px;box-shadow:0 8px 24px rgba(0,0,0,0.2);">' +
             '<div style="font-size:13.5px;font-weight:700;color:#424ea3;margin-bottom:10px;">🎨 ' + dateStr + ' 背景色</div>' +
             '<div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:12px;">' +
-              MANUAL_COLORS.map(function(c) {
-                return '<span data-hex="' + c.hex + '" style="width:30px;height:30px;border-radius:50%;background:' + c.hex + ';border:2px solid #cbd2ee;display:inline-block;"></span>';
-              }).join('') +
+              MANUAL_COLORS.map(function(c) { return '<span data-hex="' + c.hex + '" style="width:30px;height:30px;border-radius:50%;background:' + c.hex + ';border:2px solid #cbd2ee;display:inline-block;"></span>'; }).join('') +
             '</div>' +
             '<div style="display:flex;justify-content:space-between;">' +
               '<button type="button" data-clear="1" class="btn-ghost" style="padding:5px 10px;font-size:12.5px;">恢复自动</button>' +
               '<button type="button" data-close="1" class="btn-primary" style="padding:5px 12px;font-size:12.5px;">关闭</button>' +
             '</div>' +
           '</div>';
-
         pop.querySelectorAll('span[data-hex]').forEach(function(sw) {
           sw.onclick = function() {
             const map = getCalBgMapM();
             map[dateStr] = sw.getAttribute('data-hex');
-            saveCalBgMapM(map);
-            applyMonthCalBgM();
-            pop.style.display = 'none';
+            saveCalBgMapM(map); applyMonthCalBgM(); pop.style.display = 'none';
           };
         });
         pop.querySelector('button[data-clear]').onclick = function() {
           const map = getCalBgMapM();
           delete map[dateStr];
-          saveCalBgMapM(map);
-          applyMonthCalBgM();
-          pop.style.display = 'none';
+          saveCalBgMapM(map); applyMonthCalBgM(); pop.style.display = 'none';
         };
         pop.querySelector('button[data-close]').onclick = function() { pop.style.display = 'none'; };
         pop.style.display = 'flex';
       }
-
-      // 手机端：长按日期格子 0.5 秒弹出改色
       let _lpTimer = null;
       document.addEventListener('touchstart', function(e) {
         const cell = e.target && e.target.closest ? e.target.closest('[data-cal-bg-date]') : null;
@@ -3349,16 +3159,12 @@
       }, { passive: true });
       document.addEventListener('touchend', function() { clearTimeout(_lpTimer); }, { passive: true });
       document.addEventListener('touchmove', function() { clearTimeout(_lpTimer); }, { passive: true });
-
-      let _calObsTimerM = null;
-      new MutationObserver(function() {
-        clearTimeout(_calObsTimerM);
-        _calObsTimerM = setTimeout(applyMonthCalBgM, 100);
-      }).observe(document.body, { childList: true, subtree: true });
-
-      setTimeout(applyMonthCalBgM, 600);
+      const _origRenderCal_bg = renderCalendar;
+      renderCalendar = function() { _origRenderCal_bg.apply(this, arguments); applyMonthCalBgM(); };
+      setTimeout(applyMonthCalBgM, 500);
     })();
-  /* ========== 手机版：笔记 WorkFlowy 树状目录（单行折叠，覆盖笔记本/卡片笔记/便签） ========== */
+
+    /* ========== 手机版：笔记 WorkFlowy 树状目录 ========== */
     (function setupWorkflowyTocM() {
       if (!document.getElementById('wfTocStyleM')) {
         const st = document.createElement('style');
@@ -3383,34 +3189,24 @@
           '.wf-toc-flash { animation: wfTocFlashM 1.2s ease; border-radius: 4px; }';
         document.head.appendChild(st);
       }
-
       function extractHeadings(editor) {
         const items = [];
         if (!editor) return items;
-        const nodes = editor.querySelectorAll('h1, h2, h3, h4, div, p, li');
         const seen = new Set();
-        nodes.forEach(function(el) {
+        editor.querySelectorAll('h1, h2, h3, h4, div, p, li').forEach(function(el) {
           if (seen.has(el)) return;
-          const tag = el.tagName.toLowerCase();
-          const txt = (el.textContent || '').trim();
+          const tag = el.tagName.toLowerCase(), txt = (el.textContent || '').trim();
           if (!txt) return;
-          if (/^h[1-4]$/.test(tag)) {
-            seen.add(el);
-            items.push({ level: parseInt(tag[1], 10), text: txt, el: el });
-          } else if (el.children.length === 0 || (el.children.length === 1 && el.children[0].tagName === 'BR')) {
+          if (/^h[1-4]$/.test(tag)) { seen.add(el); items.push({ level: parseInt(tag[1], 10), text: txt, el: el }); }
+          else if (el.children.length === 0 || (el.children.length === 1 && el.children[0].tagName === 'BR')) {
             const m = txt.match(/^(#{1,4})\s+(.+)/);
-            if (m) {
-              seen.add(el);
-              items.push({ level: m[1].length, text: m[2].trim(), el: el });
-            }
+            if (m) { seen.add(el); items.push({ level: m[1].length, text: m[2].trim(), el: el }); }
           }
         });
         return items;
       }
-
       function buildTree(items) {
-        const root = { level: 0, children: [] };
-        const stack = [root];
+        const root = { level: 0, children: [] }, stack = [root];
         items.forEach(function(item) {
           const node = { level: item.level, text: item.text, el: item.el, children: [] };
           while (stack.length > 1 && stack[stack.length - 1].level >= node.level) stack.pop();
@@ -3419,37 +3215,21 @@
         });
         return root.children;
       }
-
       function renderNodes(nodes, wrap) {
-        const ul = document.createElement('ul');
-        ul.className = 'wf-toc-ul';
+        const ul = document.createElement('ul'); ul.className = 'wf-toc-ul';
         nodes.forEach(function(n) {
-          const li = document.createElement('li');
-          li.className = 'wf-toc-li';
+          const li = document.createElement('li'); li.className = 'wf-toc-li';
           const hasKids = n.children && n.children.length > 0;
-          const row = document.createElement('div');
-          row.className = 'wf-toc-row';
-          row.innerHTML =
-            '<span class="wf-toc-toggle">' + (hasKids ? '▾' : '') + '</span>' +
-            '<span class="wf-toc-dot"></span>' +
-            '<span class="wf-toc-text"></span>';
+          const row = document.createElement('div'); row.className = 'wf-toc-row';
+          row.innerHTML = '<span class="wf-toc-toggle">' + (hasKids ? '▾' : '') + '</span><span class="wf-toc-dot"></span><span class="wf-toc-text"></span>';
           row.querySelector('.wf-toc-text').textContent = n.text;
-
           const tog = row.querySelector('.wf-toc-toggle');
-          if (hasKids) {
-            tog.onclick = function(e) {
-              e.stopPropagation();
-              li.classList.toggle('collapsed');
-              tog.textContent = li.classList.contains('collapsed') ? '▸' : '▾';
-            };
-          }
+          if (hasKids) tog.onclick = function(e) { e.stopPropagation(); li.classList.toggle('collapsed'); tog.textContent = li.classList.contains('collapsed') ? '▸' : '▾'; };
           row.onclick = function() {
             wrap.classList.remove('open');
             if (n.el && n.el.scrollIntoView) {
               n.el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-              n.el.classList.remove('wf-toc-flash');
-              void n.el.offsetWidth;
-              n.el.classList.add('wf-toc-flash');
+              n.el.classList.remove('wf-toc-flash'); void n.el.offsetWidth; n.el.classList.add('wf-toc-flash');
             }
           };
           li.appendChild(row);
@@ -3458,369 +3238,187 @@
         });
         return ul;
       }
-
       function refreshToc(editor, wrap) {
-        const box = wrap.querySelector('.wf-toc-tree');
-        box.innerHTML = '';
+        const box = wrap.querySelector('.wf-toc-tree'); box.innerHTML = '';
         const items = extractHeadings(editor);
-        if (!items.length) {
-          box.innerHTML = '<div class="wf-toc-empty">暂无标题（使用标题格式或 # 标题 即可生成目录）</div>';
-          return;
-        }
+        if (!items.length) { box.innerHTML = '<div class="wf-toc-empty">暂无标题（使用标题格式或 # 标题 即可生成目录）</div>'; return; }
         box.appendChild(renderNodes(buildTree(items), wrap));
       }
-
       function mountTocFor(editor, tocId) {
         if (!editor || !editor.parentNode) return;
         let wrap = document.getElementById(tocId);
         if (!wrap) {
-          wrap = document.createElement('div');
-          wrap.id = tocId;
-          wrap.className = 'wf-toc-wrap';
-          wrap.innerHTML =
-            '<div class="wf-toc-bar"><span class="wf-toc-arrow">▸</span><span>目录</span></div>' +
-            '<div class="wf-toc-tree"></div>';
+          wrap = document.createElement('div'); wrap.id = tocId; wrap.className = 'wf-toc-wrap';
+          wrap.innerHTML = '<div class="wf-toc-bar"><span class="wf-toc-arrow">▸</span><span>目录</span></div><div class="wf-toc-tree"></div>';
           editor.parentNode.insertBefore(wrap, editor);
-          wrap.querySelector('.wf-toc-bar').onclick = function() {
-            wrap.classList.toggle('open');
-            if (wrap.classList.contains('open')) refreshToc(editor, wrap);
-          };
-          editor.addEventListener('input', function() {
-            if (wrap.classList.contains('open')) refreshToc(editor, wrap);
-          });
+          wrap.querySelector('.wf-toc-bar').onclick = function() { wrap.classList.toggle('open'); if (wrap.classList.contains('open')) refreshToc(editor, wrap); };
+          editor.addEventListener('input', function() { if (wrap.classList.contains('open')) refreshToc(editor, wrap); });
         }
         if (wrap.classList.contains('open')) refreshToc(editor, wrap);
       }
-
       function syncAllTocsM() {
         const noteOv = document.getElementById('mNoteOverlay');
-        if (noteOv) {
-          const ed = noteOv.querySelector('.note-editor, #mnContent') || noteOv.querySelector('[contenteditable]');
-          if (ed) mountTocFor(ed, 'wfTocNoteM');
-        }
+        if (noteOv) { const ed = noteOv.querySelector('[contenteditable]'); if (ed) mountTocFor(ed, 'wfTocNoteM'); }
         const cardOv = document.getElementById('mCardOverlay');
         if (cardOv) {
-          const eds = Array.from(cardOv.querySelectorAll('[contenteditable]')).filter(function(el) {
-            return !el.closest('#mcCardNotePickerWrap');
-          });
+          const eds = Array.from(cardOv.querySelectorAll('[contenteditable]')).filter(function(el) { return !el.closest('#mcCardNotePickerWrap'); });
           if (eds.length) mountTocFor(eds[eds.length - 1], 'wfTocCardM');
         }
       }
-
       document.addEventListener('click', function() { setTimeout(syncAllTocsM, 80); });
       setTimeout(syncAllTocsM, 500);
     })();
-  /* ========== 手机版：月历翻页提速（本地缓存 + 自动预加载上/下个月） ========== */
+    /* ========== 手机版：月历翻页提速 + 「今」按钮 ========== */
     (function setupMobileCalFastNav() {
       let _mCalFetching = {};
-
       function _mPrefetchMonth(y, m) {
         if (!state.calMonthCache) state.calMonthCache = {};
         const key = y + '-' + m;
-        if (state.calMonthCache[key] || _mCalFetching[key]) return;
+        if (state.calMonthCache[key] || _mCalFetching[key] || !navigator.onLine) return;
         _mCalFetching[key] = true;
         google.script.run.withSuccessHandler(function(res) {
           delete _mCalFetching[key];
           const evs = (res && res.events) ? res.events : [];
           state.calMonthCache[key] = evs;
-          if (state.calYear === y && state.calMonth === m) {
-            state.calendar = evs;
-            if (typeof renderCalendar === 'function') renderCalendar();
-            if (typeof setLoading === 'function') setLoading(false);
-          }
-        }).withFailureHandler(function() {
-          delete _mCalFetching[key];
-        }).getCalendarEventsForMonth(y, m);
+          if (state.calYear === y && state.calMonth === m) { state.calendar = evs; renderCalendar(); setLoading(false); }
+        }).withFailureHandler(function() { delete _mCalFetching[key]; }).getCalendarEventsForMonth(y, m);
       }
-
       function _mPrefetchAdjacent(y, m) {
         let py = y, pm = m - 1; if (pm < 1) { pm = 12; py--; }
         let ny = y, nm = m + 1; if (nm > 12) { nm = 1; ny++; }
         setTimeout(function() { _mPrefetchMonth(ny, nm); }, 250);
         setTimeout(function() { _mPrefetchMonth(py, pm); }, 600);
       }
-
       window.changeMonth = function(delta) {
         if (!state.calMonthCache) state.calMonthCache = {};
         const curKey = state.calYear + '-' + state.calMonth;
-        if (state.calendar && state.calendar.length) {
-          state.calMonthCache[curKey] = state.calendar;
-        }
-
+        if (state.calendar && state.calendar.length) state.calMonthCache[curKey] = state.calendar;
         state.calMonth += delta;
         if (state.calMonth > 12) { state.calMonth = 1; state.calYear++; }
         if (state.calMonth < 1) { state.calMonth = 12; state.calYear--; }
         const y = state.calYear, m = state.calMonth, key = y + '-' + m;
-
-        // 1. 命中缓存：0 秒瞬切，并顺手预加载再相邻的月份
-        if (state.calMonthCache[key]) {
-          state.calendar = state.calMonthCache[key];
-          if (typeof renderCalendar === 'function') renderCalendar();
-          if (typeof setLoading === 'function') setLoading(false);
-          _mPrefetchAdjacent(y, m);
-          return;
-        }
-
-        // 2. 未命中缓存：先立刻画出新月份框架，后台拉取完再填日程
-        state.calendar = [];
-        if (typeof renderCalendar === 'function') renderCalendar();
-        if (typeof setLoading === 'function') setLoading(true);
-        _mCalFetching[key] = true;
-
+        if (state.calMonthCache[key]) { state.calendar = state.calMonthCache[key]; renderCalendar(); setLoading(false); _mPrefetchAdjacent(y, m); return; }
+        state.calendar = []; renderCalendar();
+        if (!navigator.onLine) return;
+        setLoading(true); _mCalFetching[key] = true;
         google.script.run.withSuccessHandler(function(res) {
           delete _mCalFetching[key];
           const evs = (res && res.events) ? res.events : [];
           state.calMonthCache[key] = evs;
-          if (state.calYear === y && state.calMonth === m) {
-            state.calendar = evs;
-            if (typeof renderCalendar === 'function') renderCalendar();
-            if (typeof setLoading === 'function') setLoading(false);
-          }
+          if (state.calYear === y && state.calMonth === m) { state.calendar = evs; renderCalendar(); setLoading(false); }
           _mPrefetchAdjacent(y, m);
-        }).withFailureHandler(function() {
-          delete _mCalFetching[key];
-          if (state.calYear === y && state.calMonth === m && typeof setLoading === 'function') {
-            setLoading(false);
-          }
-        }).getCalendarEventsForMonth(y, m);
+        }).withFailureHandler(function() { delete _mCalFetching[key]; if (state.calYear === y && state.calMonth === m) setLoading(false); }).getCalendarEventsForMonth(y, m);
       };
-
-      // 页面打开后悄悄预加载当前月的上/下个月
+      window.goTodayMonthM = function() {
+        const now = new Date(), ty = now.getFullYear(), tm = now.getMonth() + 1;
+        state.selectedDateKey = toDateKey(now);
+        if (state.calYear === ty && state.calMonth === tm) { renderCalendar(); return; }
+        if (!state.calMonthCache) state.calMonthCache = {};
+        if (state.calendar && state.calendar.length) state.calMonthCache[state.calYear + '-' + state.calMonth] = state.calendar;
+        state.calYear = ty; state.calMonth = tm;
+        const key = ty + '-' + tm;
+        if (state.calMonthCache[key]) { state.calendar = state.calMonthCache[key]; renderCalendar(); setLoading(false); return; }
+        state.calendar = []; renderCalendar();
+        if (!navigator.onLine) return;
+        setLoading(true);
+        google.script.run.withSuccessHandler(function(res) {
+          const evs = (res && res.events) ? res.events : [];
+          state.calMonthCache[key] = evs;
+          if (state.calYear === ty && state.calMonth === tm) { state.calendar = evs; renderCalendar(); setLoading(false); }
+        }).withFailureHandler(function() { setLoading(false); }).getCalendarEventsForMonth(ty, tm);
+      };
       setTimeout(function() {
         if (state.calYear && state.calMonth) {
           if (!state.calMonthCache) state.calMonthCache = {};
-          if (state.calendar && state.calendar.length) {
-            state.calMonthCache[state.calYear + '-' + state.calMonth] = state.calendar;
-          }
+          if (state.calendar && state.calendar.length) state.calMonthCache[state.calYear + '-' + state.calMonth] = state.calendar;
           _mPrefetchAdjacent(state.calYear, state.calMonth);
         }
       }, 1500);
     })();
-  /* ========== 手机版：修复月历「今」按钮（安全防卡死版） ========== */
-    (function fixMobileGoTodaySafe() {
-      try {
-        window.goTodayMonthM = function() {
-          try {
-            const now = new Date();
-            const ty = now.getFullYear(), tm = now.getMonth() + 1;
-            if (typeof state !== 'undefined' && 'selectedDateKey' in state) state.selectedDateKey = toDateKey(now);
 
-            if (state.calYear === ty && state.calMonth === tm) {
-              if (typeof renderCalendar === 'function') renderCalendar();
-              return;
-            }
-
-            if (!state.calMonthCache) state.calMonthCache = {};
-            const curKey = state.calYear + '-' + state.calMonth;
-            if (state.calendar && state.calendar.length) state.calMonthCache[curKey] = state.calendar;
-
-            state.calYear = ty;
-            state.calMonth = tm;
-            const key = ty + '-' + tm;
-
-            if (state.calMonthCache[key]) {
-              state.calendar = state.calMonthCache[key];
-              if (typeof renderCalendar === 'function') renderCalendar();
-              if (typeof setLoading === 'function') setLoading(false);
-              return;
-            }
-
-            state.calendar = [];
-            if (typeof renderCalendar === 'function') renderCalendar();
-            if (typeof setLoading === 'function') setLoading(true);
-
-            google.script.run.withSuccessHandler(function(res) {
-              const evs = (res && res.events) ? res.events : [];
-              state.calMonthCache[key] = evs;
-              if (state.calYear === ty && state.calMonth === tm) {
-                state.calendar = evs;
-                if (typeof renderCalendar === 'function') renderCalendar();
-                if (typeof setLoading === 'function') setLoading(false);
-              }
-            }).withFailureHandler(function() {
-              if (typeof setLoading === 'function') setLoading(false);
-            }).getCalendarEventsForMonth(ty, tm);
-          } catch (e) {
-            if (typeof setLoading === 'function') setLoading(false);
-            console.error(e);
-          }
-        };
-
-        // 用点击拦截接管「今」按钮，不改写任何原函数，避免影响页面初始化
-        document.addEventListener('click', function(e) {
-          const target = e.target;
-          if (!target) return;
-          const txt = (target.textContent || '').trim();
-          if (txt === '今' && (target.tagName === 'SMALL' || target.tagName === 'BUTTON' || target.tagName === 'SPAN')) {
-            e.preventDefault();
-            e.stopPropagation();
-            window.goTodayMonthM();
-          }
-        }, true);
-      } catch (err) {
-        console.error('fixMobileGoTodaySafe error:', err);
-      }
-    })();  
-    /* ========== 手机版：知识库上架改为文件夹逐层浏览 + 搜索 ========== */
+    /* ========== 手机版：知识库上架文件夹逐层浏览 + 搜索 ========== */
     (function upgradeMobileBookPicker() {
-      let _mBkStack = [{ id: '', name: '根目录' }];
-      let _mBkFolders = [];
-      let _mBkFiles = [];
-
+      let _mBkStack = [{ id: '', name: '根目录' }], _mBkFolders = [], _mBkFiles = [];
       function ensureMobileBkSubNav() {
         const listEl = document.getElementById('mBkDriveList');
         if (!listEl) return null;
         listEl.style.maxHeight = '300px';
         let nav = document.getElementById('mBkSubNav');
         if (!nav) {
-          nav = document.createElement('div');
-          nav.id = 'mBkSubNav';
+          nav = document.createElement('div'); nav.id = 'mBkSubNav';
           nav.style.cssText = 'display:none;align-items:center;justify-content:space-between;margin-bottom:8px;padding:5px 8px;background:#f6f7fd;border:1px solid var(--border);border-radius:8px;';
           listEl.parentNode.insertBefore(nav, listEl);
         }
         return nav;
       }
-
       function renderMobileBkBreadcrumb() {
-        const nav = ensureMobileBkSubNav();
-        if (!nav) return;
-        if (_mBkStack.length <= 1) {
-          nav.style.display = 'none';
-          return;
-        }
+        const nav = ensureMobileBkSubNav(); if (!nav) return;
+        if (_mBkStack.length <= 1) { nav.style.display = 'none'; return; }
         const cur = _mBkStack[_mBkStack.length - 1];
         nav.style.display = 'flex';
-        nav.innerHTML =
-          '<button type="button" class="btn-ghost" style="padding:3px 8px;font-size:12px;" onclick="backMobileBookFolder()">← 上一级</button>' +
-          '<span style="font-size:12px;font-weight:700;color:#424ea3;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:200px;">📁 ' + esc(cur.name) + '</span>';
+        nav.innerHTML = '<button type="button" class="btn-ghost" style="padding:3px 8px;font-size:12px;" onclick="backMobileBookFolder()">← 上一级</button><span style="font-size:12px;font-weight:700;color:#424ea3;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:200px;">📁 ' + esc(cur.name) + '</span>';
       }
-
       function renderMobileBkItems(folders, files) {
-        const box = document.getElementById('mBkDriveList');
-        if (!box) return;
-        _mBkFolders = folders || [];
-        _mBkFiles = files || [];
-        if (!_mBkFolders.length && !_mBkFiles.length) {
-          box.innerHTML = '<div style="text-align:center;color:#9aa0b8;padding:12px;font-size:12.5px;">空文件夹或无匹配文件</div>';
-          return;
-        }
+        const box = document.getElementById('mBkDriveList'); if (!box) return;
+        _mBkFolders = folders || []; _mBkFiles = files || [];
+        if (!_mBkFolders.length && !_mBkFiles.length) { box.innerHTML = '<div style="text-align:center;color:#9aa0b8;padding:12px;font-size:12.5px;">空文件夹或无匹配文件</div>'; return; }
         const addedIds = new Set((state.books || []).map(function(b) { return b.fileId; }).filter(Boolean));
         const addedUrls = new Set((state.books || []).map(function(b) { return b.url; }).filter(Boolean));
-
         const folderHtml = _mBkFolders.map(function(f, i) {
-          const ico = f.isPinned ? '⭐' : '📁';
-          return '<div onclick="enterMobileBookFolderByIdx(' + i + ')" style="display:flex;align-items:center;gap:8px;padding:8px 9px;background:#eef0fc;border-radius:8px;font-size:12.5px;cursor:pointer;">' +
-            '<span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:700;color:#363e75;">' + ico + ' ' + esc(f.name) + '</span>' +
-            '<span style="font-size:11px;color:#5b68c4;">进入 ›</span>' +
-          '</div>';
+          return '<div onclick="enterMobileBookFolderByIdx(' + i + ')" style="display:flex;align-items:center;gap:8px;padding:8px 9px;background:#eef0fc;border-radius:8px;font-size:12.5px;cursor:pointer;"><span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:700;color:#363e75;">' + (f.isPinned ? '⭐' : '📁') + ' ' + esc(f.name) + '</span><span style="font-size:11px;color:#5b68c4;">进入 ›</span></div>';
         }).join('');
-
         const fileHtml = _mBkFiles.map(function(f, i) {
           const isAdded = (f.id && addedIds.has(f.id)) || (f.url && addedUrls.has(f.url));
-          const rightEl = isAdded
-            ? '<span style="padding:3px 8px;border-radius:6px;font-size:11px;font-weight:700;background:#eaf5f0;color:#2a7a56;border:1px solid #c2e5d2;flex-shrink:0;">✓ 已上架</span>'
-            : '<button type="button" class="btn-primary" style="padding:3px 10px;font-size:12px;" onclick="addMobileBookFromFolderCand(' + i + ')">+</button>';
-          return '<div style="display:flex;align-items:center;gap:8px;padding:7px 8px;background:' + (isAdded ? '#f4faf7' : '#f7f8fd') + ';border-radius:8px;font-size:12.5px;">' +
-            '<span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;' + (isAdded ? 'color:#5c7a6b;' : '') + '">📄 ' + esc(f.name) + '</span>' +
-            rightEl +
-          '</div>';
+          const rightEl = isAdded ? '<span style="padding:3px 8px;border-radius:6px;font-size:11px;font-weight:700;background:#eaf5f0;color:#2a7a56;border:1px solid #c2e5d2;flex-shrink:0;">✓ 已上架</span>' : '<button type="button" class="btn-primary" style="padding:3px 10px;font-size:12px;" onclick="addMobileBookFromFolderCand(' + i + ')">+</button>';
+          return '<div style="display:flex;align-items:center;gap:8px;padding:7px 8px;background:' + (isAdded ? '#f4faf7' : '#f7f8fd') + ';border-radius:8px;font-size:12.5px;"><span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;' + (isAdded ? 'color:#5c7a6b;' : '') + '">📄 ' + esc(f.name) + '</span>' + rightEl + '</div>';
         }).join('');
         box.innerHTML = folderHtml + fileHtml;
       }
-
       function showMobileBkRoot() {
-        _mBkStack = [{ id: '', name: '根目录' }];
-        renderMobileBkBreadcrumb();
-        const roots = (state.rootFolders.pinned || []).concat(state.rootFolders.roots || []);
-        renderMobileBkItems(roots, state.recentFiles || []);
+        _mBkStack = [{ id: '', name: '根目录' }]; renderMobileBkBreadcrumb();
+        renderMobileBkItems((state.rootFolders.pinned || []).concat(state.rootFolders.roots || []), state.recentFiles || []);
       }
-
       window.enterMobileBookFolderByIdx = function(idx) {
-        const f = _mBkFolders[idx];
-        if (!f || !f.id) return;
+        const f = _mBkFolders[idx]; if (!f || !f.id) return;
         _mBkStack.push({ id: f.id, name: f.name });
-        const inp = document.getElementById('mBkSearchInp');
-        if (inp) inp.value = '';
+        const inp = document.getElementById('mBkSearchInp'); if (inp) inp.value = '';
         renderMobileBkBreadcrumb();
-        if (state.folderCache && state.folderCache[f.id]) {
-          const res = state.folderCache[f.id];
-          renderMobileBkItems(res.subfolders || [], res.files || []);
-          return;
-        }
+        if (state.folderCache && state.folderCache[f.id]) { const res = state.folderCache[f.id]; renderMobileBkItems(res.subfolders || [], res.files || []); return; }
         document.getElementById('mBkDriveList').innerHTML = '<div style="text-align:center;color:#9aa0b8;padding:12px;font-size:12.5px;">打开文件夹中...</div>';
-        google.script.run.withSuccessHandler(function(res) {
-          if (!state.folderCache) state.folderCache = {};
-          state.folderCache[f.id] = res || { subfolders: [], files: [] };
-          renderMobileBkItems((res && res.subfolders) || [], (res && res.files) || []);
-        }).withFailureHandler(function() {
-          document.getElementById('mBkDriveList').innerHTML = '<div style="text-align:center;color:#9aa0b8;padding:12px;font-size:12.5px;">读取失败</div>';
-        }).getFolderContents(f.id);
+        google.script.run.withSuccessHandler(function(res) { state.folderCache[f.id] = res || { subfolders: [], files: [] }; renderMobileBkItems((res && res.subfolders) || [], (res && res.files) || []); }).getFolderContents(f.id);
       };
-
       window.backMobileBookFolder = function() {
         if (_mBkStack.length <= 1) return;
-        _mBkStack.pop();
-        const top = _mBkStack[_mBkStack.length - 1];
-        if (!top.id) {
-          showMobileBkRoot();
-          return;
-        }
+        _mBkStack.pop(); const top = _mBkStack[_mBkStack.length - 1];
+        if (!top.id) { showMobileBkRoot(); return; }
         renderMobileBkBreadcrumb();
-        if (state.folderCache && state.folderCache[top.id]) {
-          const res = state.folderCache[top.id];
-          renderMobileBkItems(res.subfolders || [], res.files || []);
-          return;
-        }
-        document.getElementById('mBkDriveList').innerHTML = '<div style="text-align:center;color:#9aa0b8;padding:12px;font-size:12.5px;">加载中...</div>';
-        google.script.run.withSuccessHandler(function(res) {
-          if (!state.folderCache) state.folderCache = {};
-          state.folderCache[top.id] = res || { subfolders: [], files: [] };
-          renderMobileBkItems((res && res.subfolders) || [], (res && res.files) || []);
-        }).getFolderContents(top.id);
+        if (state.folderCache && state.folderCache[top.id]) { const res = state.folderCache[top.id]; renderMobileBkItems(res.subfolders || [], res.files || []); return; }
+        google.script.run.withSuccessHandler(function(res) { state.folderCache[top.id] = res || { subfolders: [], files: [] }; renderMobileBkItems((res && res.subfolders) || [], (res && res.files) || []); }).getFolderContents(top.id);
       };
-
       window.addMobileBookFromFolderCand = function(idx) {
-        const f = _mBkFiles[idx];
-        if (!f) return;
-        if (typeof window.closeMobileBookModals === 'function') window.closeMobileBookModals();
+        const f = _mBkFiles[idx]; if (!f) return;
+        window.closeMobileBookModals();
         const tempId = 'temp_' + Date.now();
         state.books = state.books || [];
         state.books.push({ id: tempId, title: f.name, fileId: f.id, url: f.url, typeLabel: f.typeLabel || '文件', color: '#ebeefc', sortOrder: state.books.length, tag: '', progress: 0, isFinished: false });
         renderBoard(); saveCache();
-        google.script.run.withSuccessHandler(function(saved) {
-          const i = state.books.findIndex(function(b) { return b.id === tempId; });
-          if (i >= 0 && saved) state.books[i] = saved;
-          renderBoard(); saveCache();
-        }).saveBook({ title: f.name, fileId: f.id, url: f.url, typeLabel: f.typeLabel || '文件', color: '#ebeefc' });
+        google.script.run.withSuccessHandler(function(saved) { const i = state.books.findIndex(function(b) { return b.id === tempId; }); if (i >= 0 && saved) state.books[i] = saved; renderBoard(); saveCache(); }).saveBook({ title: f.name, fileId: f.id, url: f.url, typeLabel: f.typeLabel || '文件', color: '#ebeefc' });
       };
-
       const _origOpenMobileAddBook = window.openMobileAddBook;
-      window.openMobileAddBook = function() {
-        if (typeof _origOpenMobileAddBook === 'function') _origOpenMobileAddBook();
-        showMobileBkRoot();
-      };
-
+      window.openMobileAddBook = function() { if (typeof _origOpenMobileAddBook === 'function') _origOpenMobileAddBook(); showMobileBkRoot(); };
       window.searchMobileBooksDrive = function() {
         const kw = (document.getElementById('mBkSearchInp')?.value || '').trim();
-        if (!kw) {
-          showMobileBkRoot();
-          return;
-        }
-        const nav = ensureMobileBkSubNav();
-        if (nav) nav.style.display = 'none';
+        if (!kw) { showMobileBkRoot(); return; }
+        const nav = ensureMobileBkSubNav(); if (nav) nav.style.display = 'none';
         document.getElementById('mBkDriveList').innerHTML = '<div style="text-align:center;color:#9aa0b8;padding:12px;font-size:12.5px;">搜索中...</div>';
-        google.script.run.withSuccessHandler(function(res) {
-          renderMobileBkItems((res && res.folders) || [], (res && res.files) || []);
-        }).withFailureHandler(function() {
-          document.getElementById('mBkDriveList').innerHTML = '<div style="text-align:center;color:#9aa0b8;padding:12px;font-size:12.5px;">搜索失败</div>';
-        }).searchDriveFilesAndFolders(kw);
+        google.script.run.withSuccessHandler(function(res) { renderMobileBkItems((res && res.folders) || [], (res && res.files) || []); }).searchDriveFilesAndFolders(kw);
       };
     })();
-    /* ========== 手机版：进度步骤增加「取消/错过」按钮 ========== */
-    (function setupMobileChecklistCancel() {
+
+    /* ========== 手机版：进度步骤统计、取消/错过、沉底与渲染 ========== */
+    (function setupMobileChecklistFull() {
       if (!document.getElementById('ckCancelStyleM')) {
-        const st = document.createElement('style');
-        st.id = 'ckCancelStyleM';
+        const st = document.createElement('style'); st.id = 'ckCancelStyleM';
         st.textContent =
           '.ck-table tr.canceled { opacity: 0.62; background: #f8f8fb; }' +
           '.ck-table tr.canceled input[type="text"] { text-decoration: line-through; color: #9aa0b8; }' +
@@ -3828,57 +3426,45 @@
         document.head.appendChild(st);
       }
 
-      const _origUpdatePct_mcc = updatePct;
       updatePct = function() {
         const cb = document.getElementById('mcHideProg');
-        if (cb && cb.checked) {
-          document.getElementById('mcPct').textContent = '已隐藏';
-          return;
-        }
+        if (cb && cb.checked) { document.getElementById('mcPct').textContent = '已隐藏'; return; }
         if (state.editingProgMode === 'checklist') {
           const active = state.editingChecklist.filter(function(x) { return !x.canceled; });
           const done = active.filter(function(x) { return x.done; }).length;
           const canceled = state.editingChecklist.length - active.length;
           const pct = active.length ? Math.round((done / active.length) * 100) : 0;
-          document.getElementById('mcPct').textContent =
-            pct + '% · ' + done + '/' + active.length + ' 步' + (canceled ? ('（取消' + canceled + '）') : '');
+          document.getElementById('mcPct').textContent = pct + '% · ' + done + '/' + active.length + ' 步' + (canceled ? ('（取消' + canceled + '）') : '');
           return;
         }
-        _origUpdatePct_mcc();
+        const cur = Number(document.getElementById('mcCur').value) || 0, tarRaw = document.getElementById('mcTar').value, tar = (tarRaw === '0') ? 0 : (Number(tarRaw) || 100);
+        if (cur === 0 && tar === 0) { document.getElementById('mcPct').textContent = '隐藏'; return; }
+        const pct = tar > 0 ? Math.min(100, Math.max(0, Math.round((cur / tar) * 100))) : 0;
+        document.getElementById('mcPct').textContent = pct + '%';
       };
 
       toggleCk = function(idx) {
-        const it = state.editingChecklist[idx];
-        if (!it) return;
-        it.canceled = false;
-        it.done = !it.done;
+        const it = state.editingChecklist[idx]; if (!it) return;
+        it.canceled = false; it.done = !it.done;
         const moved = state.editingChecklist.splice(idx, 1)[0];
-        if (moved.done) {
-          state.editingChecklist.push(moved);
-        } else {
+        if (moved.done) state.editingChecklist.push(moved);
+        else {
           const firstEnd = state.editingChecklist.findIndex(function(x) { return x.done || x.canceled; });
-          if (firstEnd >= 0) state.editingChecklist.splice(firstEnd, 0, moved);
-          else state.editingChecklist.push(moved);
+          if (firstEnd >= 0) state.editingChecklist.splice(firstEnd, 0, moved); else state.editingChecklist.push(moved);
         }
-        renderCkList();
-        updatePct();
+        renderCkList(); updatePct();
       };
 
       window.toggleCkCancel = function(idx) {
-        const it = state.editingChecklist[idx];
-        if (!it) return;
-        it.canceled = !it.canceled;
-        if (it.canceled) it.done = false;
+        const it = state.editingChecklist[idx]; if (!it) return;
+        it.canceled = !it.canceled; if (it.canceled) it.done = false;
         const moved = state.editingChecklist.splice(idx, 1)[0];
-        if (moved.canceled) {
-          state.editingChecklist.push(moved);
-        } else {
+        if (moved.canceled) state.editingChecklist.push(moved);
+        else {
           const firstEnd = state.editingChecklist.findIndex(function(x) { return x.done || x.canceled; });
-          if (firstEnd >= 0) state.editingChecklist.splice(firstEnd, 0, moved);
-          else state.editingChecklist.push(moved);
+          if (firstEnd >= 0) state.editingChecklist.splice(firstEnd, 0, moved); else state.editingChecklist.push(moved);
         }
-        renderCkList();
-        updatePct();
+        renderCkList(); updatePct();
       };
 
       renderCkList = function() {
@@ -3892,9 +3478,7 @@
           else if (it.taskId) tag = '<div style="margin-top:4px;"><span class="l-chip" style="' + fullChipStyle + 'color:#2a7a56;border-color:#c5e6d7;" onclick="openTaskOverlay(\'' + esc(it.taskId) + '\',\'' + esc(it.taskListId || '') + '\')">✅&nbsp;' + esc(it.taskTitle || '待办') + '<b class="ck-del" style="margin-left:5px;flex-shrink:0;" onclick="event.stopPropagation();unlinkCkTask(' + i + ')">×</b></span></div>';
           else if (it.date) tag = '<div style="margin-top:3px;font-size:11px;color:#656b8a;">📅 ' + esc(it.date.slice(5)) + '</div>';
           const cancelBadge = it.canceled ? '<span class="ck-cancel-badge">已取消</span>' : '';
-          const linkBtn = (!it.eventId && !it.taskId)
-            ? '<button type="button" class="btn-ghost ck-del" style="padding:1px 5px;font-size:11px;margin-right:2px;" onclick="openMobileCkUnifiedPicker(' + i + ')">🔗</button>'
-            : '';
+          const linkBtn = (!it.eventId && !it.taskId) ? '<button type="button" class="btn-ghost ck-del" style="padding:1px 5px;font-size:11px;margin-right:2px;" onclick="openMobileCkUnifiedPicker(' + i + ')">🔗</button>' : '';
           const cancelBtn = '<button type="button" class="btn-ghost ck-del" style="padding:1px 5px;font-size:11px;margin-right:2px;' + (it.canceled ? 'color:#c93b4b;border-color:#f3c2c8;' : '') + '" onclick="toggleCkCancel(' + i + ')">⊘</button>';
           const rowCls = it.canceled ? 'canceled' : (it.done ? 'done' : '');
           return '<tr class="' + rowCls + '">' +
@@ -3908,61 +3492,32 @@
         }).join('') + '</table>';
       };
     })();
-    /* ========== 手机版：1.看板添加关联便签 + 2.卡片关联排补齐便签按钮 ========== */
-    (function setupBoardAndCardNoteLinksM() {
-      // 1. 统一卡片「关联」那一排的便签按钮样式
-      function placeCardNoteBtnInRowM() {
-        const urlBtn = document.querySelector('#mCardOverlay button[onclick*="openMobileLinkPicker(\'url\'"]');
-        if (!urlBtn || !urlBtn.parentNode) return;
-        let btn = document.getElementById('mcAddNoteLinkBtn');
-        if (!btn) {
-          btn = document.createElement('button');
-          btn.type = 'button';
-          btn.id = 'mcAddNoteLinkBtn';
-          btn.onclick = function() { if (typeof toggleCardNotePickerM === 'function') toggleCardNotePickerM(); };
-        }
-        btn.className = 'pill-btn';
-        btn.style.cssText = 'padding:3px 8px;font-size:11.5px;';
-        btn.textContent = '✧';
-        urlBtn.parentNode.appendChild(btn);
-      }
-      placeCardNoteBtnInRowM();
 
-      // 2. 看板顶部「+ 卡片」旁边增加「+ 便签」按钮
+    /* ========== 手机版：看板添加关联便签 ========== */
+    (function setupBoardAndCardNoteLinksM() {
       function injectBoardNoteBtnM() {
         if (state.activeBoard === '知识库' || state.activeBoard === '笔记书架') return;
         const bar = document.getElementById('mBoardTopBar');
         if (!bar || document.getElementById('mBoardAddNoteLinkBtn')) return;
         const btn = document.createElement('button');
-        btn.id = 'mBoardAddNoteLinkBtn';
-        btn.className = 'btn-ghost';
-        btn.style.cssText = 'padding:4px 10px;font-size:12px;';
-        btn.textContent = '+ 便签';
+        btn.id = 'mBoardAddNoteLinkBtn'; btn.className = 'btn-ghost';
+        btn.style.cssText = 'padding:4px 10px;font-size:12px;'; btn.textContent = '+ 便签';
         btn.onclick = function() { window.openBoardNoteLinkModalM(); };
         bar.insertBefore(btn, bar.firstChild);
       }
-
       const _origSwitchBoardM = window.switchBoard;
-      window.switchBoard = function() {
-        if (typeof _origSwitchBoardM === 'function') _origSwitchBoardM.apply(this, arguments);
-        injectBoardNoteBtnM();
-      };
+      window.switchBoard = function() { if (typeof _origSwitchBoardM === 'function') _origSwitchBoardM.apply(this, arguments); injectBoardNoteBtnM(); };
       injectBoardNoteBtnM();
 
-      // 3. 手机端看板关联便签选择弹窗
       window.openBoardNoteLinkModalM = function() {
         let modal = document.getElementById('mBoardNoteLinkModal');
         if (!modal) {
-          modal = document.createElement('div');
-          modal.id = 'mBoardNoteLinkModal';
+          modal = document.createElement('div'); modal.id = 'mBoardNoteLinkModal';
           modal.style.cssText = 'display:none;position:fixed;inset:0;background:rgba(30,34,60,0.45);z-index:9999;align-items:center;justify-content:center;padding:16px;';
           modal.onclick = function(e) { if (e.target === modal) modal.style.display = 'none'; };
           modal.innerHTML =
             '<div style="background:#fff;border-radius:16px;width:100%;max-width:380px;padding:16px;box-shadow:0 10px 30px rgba(0,0,0,0.2);">' +
-              '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;">' +
-                '<b id="mBnlTitle" style="font-size:14.5px;color:#3d4466;">✧ 添加关联便签</b>' +
-                '<button type="button" class="btn-ghost" onclick="document.getElementById(\'mBoardNoteLinkModal\').style.display=\'none\'">✕</button>' +
-              '</div>' +
+              '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;"><b id="mBnlTitle" style="font-size:14.5px;color:#3d4466;">✧ 添加关联便签</b><button type="button" class="btn-ghost" onclick="document.getElementById(\'mBoardNoteLinkModal\').style.display=\'none\'">✕</button></div>' +
               '<input type="text" id="mBnlSearch" placeholder="搜索便签/笔记标题..." style="width:100%;padding:7px 10px;border:1px solid var(--border);border-radius:8px;font-size:13px;margin-bottom:8px;box-sizing:border-box;" oninput="renderBoardNoteLinkListM()">' +
               '<div id="mBnlList" style="max-height:260px;overflow-y:auto;display:flex;flex-direction:column;gap:6px;"></div>' +
             '</div>';
@@ -3975,49 +3530,33 @@
       };
 
       window.renderBoardNoteLinkListM = function() {
-        const box = document.getElementById('mBnlList');
-        if (!box) return;
+        const box = document.getElementById('mBnlList'); if (!box) return;
         const kw = (document.getElementById('mBnlSearch')?.value || '').trim().toLowerCase();
         const existingUrls = new Set((state.quickLinks || []).filter(function(l) { return l.category === state.activeBoard; }).map(function(l) { return l.url; }));
         const pool = (state.notes || []).filter(function(n) {
-          if (!n || n.archived) return false;
-          if (n.tag && n.tag.indexOf('__SYS_') === 0) return false;
+          if (!n || n.archived || (n.tag && n.tag.indexOf('__SYS_') === 0)) return false;
           return !kw || (n.title || '').toLowerCase().includes(kw) || (n.tag || '').toLowerCase().includes(kw);
         });
         if (!pool.length) { box.innerHTML = '<div style="text-align:center;color:#9aa0b8;padding:12px;font-size:12.5px;">无匹配便签</div>'; return; }
         box.innerHTML = pool.slice(0, 40).map(function(n) {
           const isAdded = existingUrls.has('note://' + n.id);
           const badge = (n.tag && n.tag.indexOf('__CARD__:') === 0) ? '🗂️' : (n.tag && n.tag.indexOf('__SHELF__:') === 0 ? '📖' : '✧');
-          const rightEl = isAdded
-            ? '<span style="font-size:11px;color:#2a7a56;background:#eaf5f0;padding:3px 8px;border-radius:6px;flex-shrink:0;">✓ 已关联</span>'
-            : '<button type="button" class="btn-primary" style="padding:3px 10px;font-size:12px;" onclick="addBoardNoteLinkM(\'' + esc(n.id) + '\')">+</button>';
-          return '<div style="display:flex;align-items:center;gap:8px;padding:7px 8px;background:#f7f8fd;border-radius:8px;font-size:12.5px;">' +
-            '<span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' + badge + ' ' + esc(n.title || '无标题') + '</span>' +
-            rightEl + '</div>';
+          const rightEl = isAdded ? '<span style="font-size:11px;color:#2a7a56;background:#eaf5f0;padding:3px 8px;border-radius:6px;flex-shrink:0;">✓ 已关联</span>' : '<button type="button" class="btn-primary" style="padding:3px 10px;font-size:12px;" onclick="addBoardNoteLinkM(\'' + esc(n.id) + '\')">+</button>';
+          return '<div style="display:flex;align-items:center;gap:8px;padding:7px 8px;background:#f7f8fd;border-radius:8px;font-size:12.5px;"><span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' + badge + ' ' + esc(n.title || '无标题') + '</span>' + rightEl + '</div>';
         }).join('');
       };
 
       window.addBoardNoteLinkM = function(noteId) {
         if (!navigator.onLine) { alert('需联网'); return; }
-        const n = (state.notes || []).find(function(x) { return x.id === noteId; });
-        if (!n) return;
+        const n = (state.notes || []).find(function(x) { return x.id === noteId; }); if (!n) return;
         setLoading(true);
         google.script.run.withSuccessHandler(function(saved) {
-          state.quickLinks.push(saved);
-          renderBoard();
-          renderBoardNoteLinkListM();
-          saveCache();
-          setLoading(false);
+          state.quickLinks.push(saved); renderBoard(); renderBoardNoteLinkListM(); saveCache(); setLoading(false);
         }).withFailureHandler(function() { setLoading(false); }).saveQuickLink({
-          category: state.activeBoard,
-          title: n.title || '无标题',
-          url: 'note://' + n.id,
-          tag: '便签',
-          color: (n.color && n.color !== '#ffffff') ? n.color : '#f6f2fd'
+          category: state.activeBoard, title: n.title || '无标题', url: 'note://' + n.id, tag: '便签', color: (n.color && n.color !== '#ffffff') ? n.color : '#f6f2fd'
         });
       };
 
-      // 4. 点击看板上的关联便签时，直接打开该便签
       const _origOpenQuickLinkM = window.openQuickLink;
       window.openQuickLink = function(url, title) {
         if (url && String(url).indexOf('note://') === 0) {
@@ -4032,160 +3571,109 @@
         if (typeof _origOpenQuickLinkM === 'function') _origOpenQuickLinkM.apply(this, arguments);
       };
 
-      // 5. 美化看板直达栏里的便签样式
       const _origRenderBoard_bnl = window.renderBoard;
       window.renderBoard = function() {
         if (typeof _origRenderBoard_bnl === 'function') _origRenderBoard_bnl.apply(this, arguments);
         document.querySelectorAll('#mBoardBody .ql-chip').forEach(function(a) {
           const oc = a.getAttribute('onclick') || '';
-          if (oc.indexOf('note://') !== -1 && a.textContent.indexOf('✧ ') !== 0) {
-            a.textContent = '✧ ' + a.textContent;
-          }
+          if (oc.indexOf('note://') !== -1 && a.textContent.indexOf('✧ ') !== 0) a.textContent = '✧ ' + a.textContent;
         });
       };
     })();
-    /* ========== 手机版：看板顶部直达与便签栏排序（与电脑端云端同步） ========== */
+
+    /* ========== 手机版：看板顶部直达与便签栏排序 ========== */
     (function setupQuickLinksSortM() {
-      const QL_ORDER_TAG = '__SYS_QL_ORDER__';
-      const QL_ORDER_KEY = 'lavender_ql_order_v1';
-
-      const _origIsSysM = window.isSysShelfCfg;
-      window.isSysShelfCfg = function(n) {
-        if (n && n.tag && n.tag.indexOf('__SYS_') === 0) return true;
-        return typeof _origIsSysM === 'function' ? _origIsSysM(n) : false;
-      };
-
+      const QL_ORDER_TAG = '__SYS_QL_ORDER__', QL_ORDER_KEY = 'lavender_ql_order_v1';
       function getQlOrderRecM() {
         let best = { order: [], ts: 0 };
         function consider(raw) {
           if (!raw) return;
           try {
             const obj = typeof raw === 'string' ? JSON.parse(raw) : raw;
-            if (Array.isArray(obj)) {
-              if (!best.order.length) best = { order: obj, ts: 1 };
-            } else if (obj && Array.isArray(obj.order)) {
-              const t = Number(obj.ts) || 0;
-              if (t >= best.ts) best = { order: obj.order, ts: t };
-            }
+            if (Array.isArray(obj)) { if (!best.order.length) best = { order: obj, ts: 1 }; }
+            else if (obj && Array.isArray(obj.order)) { const t = Number(obj.ts) || 0; if (t >= best.ts) best = { order: obj.order, ts: t }; }
           } catch (e) {}
         }
         try { consider(localStorage.getItem(QL_ORDER_KEY)); } catch (e) {}
-        (state.notes || []).forEach(function(n) {
-          if (n && n.tag === QL_ORDER_TAG && n.content) consider(n.content);
-        });
+        (state.notes || []).forEach(function(n) { if (n && n.tag === QL_ORDER_TAG && n.content) consider(n.content); });
         return best;
       }
-
       function saveQlOrderM(orderArr) {
-        const rec = { order: orderArr, ts: Date.now() };
-        const contentStr = JSON.stringify(rec);
+        const rec = { order: orderArr, ts: Date.now() }, contentStr = JSON.stringify(rec);
         try { localStorage.setItem(QL_ORDER_KEY, contentStr); } catch (e) {}
         const allCfgs = (state.notes || []).filter(function(n) { return n && n.tag === QL_ORDER_TAG; });
         let cfg = allCfgs[0];
-        if (allCfgs.length) {
-          allCfgs.forEach(function(c) { c.content = contentStr; });
-        } else {
-          cfg = { id: '', title: QL_ORDER_TAG, content: contentStr, color: '#ffffff', pinned: false, tag: QL_ORDER_TAG, archived: false };
-          state.notes.push(cfg);
-        }
+        if (allCfgs.length) allCfgs.forEach(function(c) { c.content = contentStr; });
+        else { cfg = { id: '', title: QL_ORDER_TAG, content: contentStr, color: '#ffffff', pinned: false, tag: QL_ORDER_TAG, archived: false }; state.notes.push(cfg); }
         saveCache();
         if (navigator.onLine) {
-          google.script.run.withSuccessHandler(function(saved) {
-            if (saved && saved.id) cfg.id = saved.id;
-            saveCache();
-          }).saveNote({
-            id: (cfg.id && cfg.id.indexOf('temp_') !== 0) ? cfg.id : '',
-            title: QL_ORDER_TAG, content: contentStr,
-            color: '#ffffff', pinned: false, tag: QL_ORDER_TAG, archived: false
-          });
+          google.script.run.withSuccessHandler(function(saved) { if (saved && saved.id) cfg.id = saved.id; saveCache(); })
+            .saveNote({ id: (cfg.id && cfg.id.indexOf('temp_') !== 0) ? cfg.id : '', title: QL_ORDER_TAG, content: contentStr, color: '#ffffff', pinned: false, tag: QL_ORDER_TAG, archived: false });
         }
       }
-
       function applyQlOrderM() {
         const order = getQlOrderRecM().order;
         if (!order.length || !Array.isArray(state.quickLinks)) return;
         state.quickLinks.sort(function(a, b) {
           const ia = order.indexOf(a.id), ib = order.indexOf(b.id);
-          if (ia === -1 && ib === -1) return 0;
-          if (ia === -1) return 1;
-          if (ib === -1) return -1;
+          if (ia === -1 && ib === -1) return 0; if (ia === -1) return 1; if (ib === -1) return -1;
           return ia - ib;
         });
       }
-
       window.openMobileQlSortModal = function() {
         let modal = document.getElementById('mQlSortModal');
         if (!modal) {
-          modal = document.createElement('div');
-          modal.id = 'mQlSortModal';
+          modal = document.createElement('div'); modal.id = 'mQlSortModal';
           modal.style.cssText = 'display:none;position:fixed;inset:0;background:rgba(30,34,60,0.45);z-index:9999;align-items:center;justify-content:center;padding:16px;';
           modal.onclick = function(e) { if (e.target === modal) modal.style.display = 'none'; };
           modal.innerHTML =
             '<div style="background:#fff;border-radius:16px;width:100%;max-width:360px;padding:16px;box-shadow:0 10px 30px rgba(0,0,0,0.2);">' +
-              '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;">' +
-                '<b style="font-size:14.5px;color:#3d4466;">⇅ 直达与便签排序</b>' +
-                '<button type="button" class="btn-ghost" onclick="document.getElementById(\'mQlSortModal\').style.display=\'none\'">完成</button>' +
-              '</div>' +
+              '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;"><b style="font-size:14.5px;color:#3d4466;">⇅ 直达与便签排序</b><button type="button" class="btn-ghost" onclick="document.getElementById(\'mQlSortModal\').style.display=\'none\'">完成</button></div>' +
               '<div id="mQlSortList" style="max-height:280px;overflow-y:auto;display:flex;flex-direction:column;gap:6px;"></div>' +
             '</div>';
           document.body.appendChild(modal);
         }
-        renderMobileQlSortList();
-        modal.style.display = 'flex';
+        renderMobileQlSortList(); modal.style.display = 'flex';
       };
-
       function renderMobileQlSortList() {
-        const box = document.getElementById('mQlSortList');
-        if (!box) return;
+        const box = document.getElementById('mQlSortList'); if (!box) return;
         const list = (state.quickLinks || []).filter(function(l) { return l.category === state.activeBoard; });
         if (!list.length) { box.innerHTML = '<div class="empty-msg">空</div>'; return; }
-        box.innerHTML = list.map(function(l, idx) {
+        box.innerHTML = list.map(function(l) {
           const isNote = l.url && String(l.url).indexOf('note://') === 0;
-          return '<div style="display:flex;align-items:center;gap:6px;padding:7px 9px;background:' + esc(l.color || '#f7f8fd') + ';border:1px solid var(--border);border-radius:9px;font-size:12.5px;">' +
-            '<span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600;color:#363e75;">' + (isNote ? '✧ ' : '⚡ ') + esc(l.title) + '</span>' +
-            '<button type="button" class="btn-ghost" style="padding:2px 7px;font-size:11px;" onclick="moveMobileQlItem(\'' + esc(l.id) + '\',-1)">↑</button>' +
-            '<button type="button" class="btn-ghost" style="padding:2px 7px;font-size:11px;" onclick="moveMobileQlItem(\'' + esc(l.id) + '\',1)">↓</button>' +
-          '</div>';
+          return '<div style="display:flex;align-items:center;gap:6px;padding:7px 9px;background:' + esc(l.color || '#f7f8fd') + ';border:1px solid var(--border);border-radius:9px;font-size:12.5px;"><span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600;color:#363e75;">' + (isNote ? '✧ ' : '⚡ ') + esc(l.title) + '</span><button type="button" class="btn-ghost" style="padding:2px 7px;font-size:11px;" onclick="moveMobileQlItem(\'' + esc(l.id) + '\',-1)">↑</button><button type="button" class="btn-ghost" style="padding:2px 7px;font-size:11px;" onclick="moveMobileQlItem(\'' + esc(l.id) + '\',1)">↓</button></div>';
         }).join('');
       }
-
       window.moveMobileQlItem = function(linkId, delta) {
         const catLinks = (state.quickLinks || []).filter(function(l) { return l.category === state.activeBoard; });
-        const curPos = catLinks.findIndex(function(l) { return l.id === linkId; });
-        const targetPos = curPos + delta;
+        const curPos = catLinks.findIndex(function(l) { return l.id === linkId; }), targetPos = curPos + delta;
         if (curPos < 0 || targetPos < 0 || targetPos >= catLinks.length) return;
         const targetId = catLinks[targetPos].id;
-        const fromIdx = state.quickLinks.findIndex(function(l) { return l.id === linkId; });
-        const toIdx = state.quickLinks.findIndex(function(l) { return l.id === targetId; });
+        const fromIdx = state.quickLinks.findIndex(function(l) { return l.id === linkId; }), toIdx = state.quickLinks.findIndex(function(l) { return l.id === targetId; });
         if (fromIdx < 0 || toIdx < 0) return;
         const moved = state.quickLinks.splice(fromIdx, 1)[0];
         state.quickLinks.splice(toIdx, 0, moved);
         saveQlOrderM(state.quickLinks.map(function(l) { return l.id; }));
-        renderBoard();
-        renderMobileQlSortList();
+        renderBoard(); renderMobileQlSortList();
       };
-
       const _origRenderBoard_ql = window.renderBoard;
       window.renderBoard = function() {
         applyQlOrderM();
         if (typeof _origRenderBoard_ql === 'function') _origRenderBoard_ql.apply(this, arguments);
         const bar = document.querySelector('#mBoardBody .quick-links-bar');
         if (bar && !bar.querySelector('.m-ql-sort-btn')) {
-          const btn = document.createElement('button');
-          btn.type = 'button';
-          btn.className = 'btn-ghost m-ql-sort-btn';
-          btn.style.cssText = 'margin-left:auto;padding:2px 7px;font-size:11px;';
-          btn.textContent = '⇅';
+          const btn = document.createElement('button'); btn.type = 'button'; btn.className = 'btn-ghost m-ql-sort-btn';
+          btn.style.cssText = 'margin-left:auto;padding:2px 7px;font-size:11px;'; btn.textContent = '⇅';
           btn.onclick = function() { window.openMobileQlSortModal(); };
           bar.appendChild(btn);
         }
       };
     })();
-    /* ========== 手机版：步骤倒数 + 主页卡片简约倒数提醒 ========== */
+
+    /* ========== 手机版：步骤倒数 + 主页卡片倒数提醒 ========== */
     (function setupMobileStepCountdown() {
       if (!document.getElementById('stepCdStyleM')) {
-        const st = document.createElement('style');
-        st.id = 'stepCdStyleM';
+        const st = document.createElement('style'); st.id = 'stepCdStyleM';
         st.textContent =
           '.ck-cd-pill { display:inline-flex; align-items:center; font-size:10.5px; font-weight:700; padding:1px 6px; border-radius:5px; background:#eef0fc; color:#424ea3; border:1px solid #d5daf5; white-space:nowrap; }' +
           '.ck-cd-pill.urgent { background:#fff5f6; color:#c93b4b; border-color:#f3c2c8; }' +
@@ -4195,7 +3683,6 @@
           '.k-step-cd-days { font-weight:700; flex-shrink:0; }';
         document.head.appendChild(st);
       }
-
       function getCkItemDateM(it) {
         if (!it) return '';
         if (it.date) return String(it.date).slice(0, 10);
@@ -4206,178 +3693,71 @@
         }
         if (it.taskId) {
           let found = null;
-          (state.tasks.lists || []).forEach(function(l) {
-            (l.tasks || []).forEach(function(t) {
-              if (String(t.id) === String(it.taskId)) found = t;
-            });
-          });
+          (state.tasks.lists || []).forEach(function(l) { (l.tasks || []).forEach(function(t) { if (String(t.id) === String(it.taskId)) found = t; }); });
           if (found) return String(found.deadline || found.due || '').slice(0, 10);
         }
         return '';
       }
-
       function getCountdownInfoM(dateStr) {
         if (!dateStr || !/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return null;
-        const today = new Date();
-        today.setHours(0, 0, 0, 0);
-        const target = new Date(dateStr + 'T00:00:00');
-        const diff = Math.round((target - today) / 86400000);
-        const text = diff > 0 ? ('剩 ' + diff + '天') : (diff === 0 ? '今天' : ('逾期 ' + (-diff) + '天'));
-        return { diff: diff, text: text, urgent: diff <= 3 };
+        const today = new Date(); today.setHours(0, 0, 0, 0);
+        const diff = Math.round((new Date(dateStr + 'T00:00:00') - today) / 86400000);
+        return { diff: diff, text: diff > 0 ? ('剩 ' + diff + '天') : (diff === 0 ? '今天' : ('逾期 ' + (-diff) + '天')), urgent: diff <= 3 };
       }
-
       function getCardNearestStepCdM(card) {
         if (!card || card.status === '已完成') return null;
-        const cardsToCheck = [card].concat((state.cards || []).filter(function(sc) {
-          return sc.parentId === card.id && sc.status !== '已完成';
-        }));
+        const cardsToCheck = [card].concat((state.cards || []).filter(function(sc) { return sc.parentId === card.id && sc.status !== '已完成'; }));
         const items = [];
         cardsToCheck.forEach(function(c) {
           parseCardChecklist(c.checklist).forEach(function(it) {
             if (it.done || it.canceled) return;
             const info = getCountdownInfoM(getCkItemDateM(it));
-            if (info) {
-              items.push({
-                title: it.text || it.eventTitle || it.taskTitle || '步骤',
-                diff: info.diff,
-                text: info.text,
-                urgent: info.urgent
-              });
-            }
+            if (info) items.push({ title: it.text || it.eventTitle || it.taskTitle || '步骤', diff: info.diff, text: info.text, urgent: info.urgent });
           });
         });
         if (!items.length) return null;
         items.sort(function(a, b) { return a.diff - b.diff; });
         return { nearest: items[0], total: items.length };
       }
-
-      // 1. 手机版卡片步骤列表内：在日期/日程/待办旁补上倒数胶囊
       const _origRenderCkList_cd = renderCkList;
       renderCkList = function() {
         _origRenderCkList_cd.apply(this, arguments);
-        const rows = document.querySelectorAll('#mcCkList tr');
-        rows.forEach(function(tr, i) {
+        document.querySelectorAll('#mcCkList tr').forEach(function(tr, i) {
           const it = state.editingChecklist[i];
           if (!it || it.done || it.canceled) return;
           const info = getCountdownInfoM(getCkItemDateM(it));
           if (!info) return;
-          const midTd = tr.children[1];
-          if (!midTd) return;
-          const subDiv = midTd.children[1];
-          if (!subDiv) return;
-          subDiv.style.display = 'flex';
-          subDiv.style.flexWrap = 'wrap';
-          subDiv.style.alignItems = 'center';
-          subDiv.style.gap = '4px';
-          const pill = document.createElement('span');
-          pill.className = 'ck-cd-pill' + (info.urgent ? ' urgent' : '');
-          pill.textContent = info.text;
+          const midTd = tr.children[1]; if (!midTd) return;
+          const subDiv = midTd.children[1]; if (!subDiv) return;
+          subDiv.style.display = 'flex'; subDiv.style.flexWrap = 'wrap'; subDiv.style.alignItems = 'center'; subDiv.style.gap = '4px';
+          const pill = document.createElement('span'); pill.className = 'ck-cd-pill' + (info.urgent ? ' urgent' : ''); pill.textContent = info.text;
           subDiv.appendChild(pill);
         });
       };
-
-      // 2. 手机版主页卡片：在卡片底部简约显示最近的步骤倒数
       const _origRenderBoard_cd = renderBoard;
       renderBoard = function() {
         _origRenderBoard_cd.apply(this, arguments);
-        const body = document.getElementById('mBoardBody');
-        if (!body) return;
+        const body = document.getElementById('mBoardBody'); if (!body) return;
         body.querySelectorAll('.k-card').forEach(function(el) {
-          const oc = el.getAttribute('onclick') || '';
-          const m = oc.match(/openCardOverlay\('([^']+)'/);
+          const oc = el.getAttribute('onclick') || '', m = oc.match(/openCardOverlay\('([^']+)'/);
           if (!m) return;
           const c = state.cards.find(function(x) { return x.id === m[1]; });
-          const res = getCardNearestStepCdM(c);
-          if (!res) return;
-          const n = res.nearest;
-          const extra = res.total > 1 ? (' <small style="opacity:0.75;">+' + (res.total - 1) + '</small>') : '';
-          const div = document.createElement('div');
-          div.className = 'k-step-cd' + (n.urgent ? ' urgent' : '');
-          div.innerHTML =
-            '<span class="k-step-cd-txt">⏳ ' + esc(n.title) + '</span>' +
-            '<span class="k-step-cd-days">' + esc(n.text) + extra + '</span>';
+          const res = getCardNearestStepCdM(c); if (!res) return;
+          const n = res.nearest, extra = res.total > 1 ? (' <small style="opacity:0.75;">+' + (res.total - 1) + '</small>') : '';
+          const div = document.createElement('div'); div.className = 'k-step-cd' + (n.urgent ? ' urgent' : '');
+          div.innerHTML = '<span class="k-step-cd-txt">⏳ ' + esc(n.title) + '</span><span class="k-step-cd-days">' + esc(n.text) + extra + '</span>';
           el.appendChild(div);
         });
       };
     })();
-  /* ========== 手机版：知识库隐藏进度线，改为显示「已读/总页数」 ========== */
-(function setupMobileBookPageText() {
-      if (!document.getElementById('bookPageTextStyleM')) {
-        const st = document.createElement('style');
-        st.id = 'bookPageTextStyleM';
-        st.textContent =
-          '.book-prog-wrap { display: none !important; }' +
-          '.bp-shelf-pages { font-size: 10px; font-weight: 700; color: #424ea3; background: rgba(255,255,255,0.78); border: 1px solid rgba(188,197,232,0.7); border-radius: 5px; padding: 1px 4px; margin-top: 4px; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }' +
-          '.book-card.is-done .bp-shelf-pages { color: #2a7a56; border-color: rgba(162,217,190,0.8); }';
-        document.head.appendChild(st);
-      }
 
-      function getPagesMapM() {
-        const merged = {};
-        function mergeSource(src) {
-          if (!src || typeof src !== 'object') return;
-          Object.keys(src).forEach(function(k) {
-            const incoming = src[k];
-            if (!incoming || typeof incoming !== 'object') return;
-            const prev = merged[k];
-            if (!prev) {
-              merged[k] = incoming;
-            } else {
-              const tNew = Number(incoming.ts) || 0;
-              const tOld = Number(prev.ts) || 0;
-              if (tNew > tOld || (tNew === tOld && (Number(incoming.cur) || 0) >= (Number(prev.cur) || 0))) {
-                merged[k] = incoming;
-              }
-            }
-          });
-        }
-        try { mergeSource(JSON.parse(localStorage.getItem('lavender_book_pages_v1') || '{}')); } catch (e) {}
-        (state.notes || []).forEach(function(n) {
-          if (n && n.tag === '__SYS_BOOK_PAGES__' && n.content) {
-            try { mergeSource(JSON.parse(n.content)); } catch (e) {}
-          }
-        });
-        return merged;
-      }
-
-      function paintBookPageTextM() {
-        if (state.activeBoard !== '知识库') return;
-        const map = getPagesMapM();
-        document.querySelectorAll('#mBoardBody .book-card').forEach(function(card) {
-          const old = card.querySelector('.bp-shelf-pages');
-          if (old) old.remove();
-          const titleText = (card.querySelector('.book-title')?.textContent || '').trim();
-          const b = (state.books || []).find(function(x) { return x.title === titleText; });
-          if (!b) return;
-          const rec = map[b.id] || map[b.title];
-          if (!rec || !rec.total || Number(rec.total) <= 0) return;
-          const tot = Number(rec.total);
-          const cur = b.isFinished ? tot : Math.min(tot, Math.max(0, Number(rec.cur) || 0));
-          const actions = card.querySelector('.book-actions');
-          if (!actions || !actions.parentNode) return;
-          const el = document.createElement('div');
-          el.className = 'bp-shelf-pages';
-          el.textContent = cur + '/' + tot + ' 页';
-          actions.parentNode.insertBefore(el, actions);
-        });
-      }
-
-      if (typeof window.renderBoard === 'function') {
-        const _origRender_bptM = window.renderBoard;
-        window.renderBoard = function() {
-          _origRender_bptM.apply(this, arguments);
-          setTimeout(paintBookPageTextM, 60);
-        };
-      }
-      setTimeout(paintBookPageTextM, 700);
-    })();
-    /* ========== 手机离线版：知识库 PDF / 文档本地缓存与离线阅读器 ========== */
+    /* ========== 手机版：知识库 PDF / 文档本地缓存与离线全屏阅读器（支持超过 25MB 大文件） ========== */
     (function setupMobileOfflineBooks() {
       if (!document.getElementById('offlineBookStyleM')) {
         const st = document.createElement('style');
         st.id = 'offlineBookStyleM';
         st.textContent =
-          '.bk-offline-btn { display:block; width:100%; margin-top:4px; padding:2px 4px; font-size:10px; font-weight:700; border-radius:5px; border:1px solid #d5daf5; background:rgba(255,255,255,0.88); color:#424ea3; cursor:pointer; text-align:center; }' +
+          '.bk-offline-btn { display:block; width:100%; margin-top:3px; padding:2px 4px; font-size:10px; font-weight:700; border-radius:5px; border:1px solid #d5daf5; background:rgba(255,255,255,0.9); color:#424ea3; cursor:pointer; text-align:center; }' +
           '.bk-offline-btn.cached { background:#eaf5f0; color:#2a7a56; border-color:#bce3d0; }' +
           '.bk-offline-btn:disabled { opacity:0.75; cursor:wait; }';
         document.head.appendChild(st);
@@ -4409,7 +3789,7 @@
             req.onsuccess = function() { resolve(req.result || null); };
             req.onerror = function() { resolve(null); };
           });
-        }).catch(function() { return null); });
+        }).catch(function() { return null; });
       }
 
       function getAllCachedIds() {
@@ -4485,25 +3865,27 @@
         overlay.style.display = 'flex';
       }
 
-      const _origOpenPreview_ob = window.openFilePreview;
-      window.openFilePreview = function(fileId, name, url, isForm, isDoc) {
-        if (!fileId) {
-          if (typeof _origOpenPreview_ob === 'function') _origOpenPreview_ob.apply(this, arguments);
+      const _origOpenPreview_ob = window.openPreview;
+      window.openPreview = function(fileId, title, url, isForm) {
+        if (fileId) {
+          getCachedBook(fileId).then(function(rec) {
+            if (rec && rec.blob) {
+              openOfflineBlobViewer(title || rec.title, rec.blob);
+              return;
+            }
+            if (!navigator.onLine) {
+              alert('这本书尚未离线缓存，请联网后先点击书封上的「⬇ 缓存」按钮。');
+              return;
+            }
+            if (typeof _origOpenPreview_ob === 'function') {
+              _origOpenPreview_ob(fileId, title, url, isForm);
+            }
+          });
           return;
         }
-        getCachedBook(fileId).then(function(rec) {
-          if (rec && rec.blob) {
-            openOfflineBlobViewer(name || rec.title, rec.blob);
-            return;
-          }
-          if (!navigator.onLine) {
-            alert('这本书尚未离线缓存，请联网后先点击书封上的「⬇ 缓存」按钮。');
-            return;
-          }
-          if (typeof _origOpenPreview_ob === 'function') {
-            _origOpenPreview_ob(fileId, name, url, isForm, isDoc);
-          }
-        });
+        if (typeof _origOpenPreview_ob === 'function') {
+          _origOpenPreview_ob.apply(this, arguments);
+        }
       };
 
       window.handleToggleOfflineBook = function(e, bookId, btnEl) {
@@ -4580,8 +3962,8 @@
           document.querySelectorAll('#mBoardBody .book-card').forEach(function(card) {
             const old = card.querySelector('.bk-offline-btn');
             if (old) old.remove();
-            const titleText = (card.querySelector('.book-title')?.textContent || '').trim();
-            const b = (state.books || []).find(function(x) { return x.title === titleText; });
+            const bid = card.getAttribute('data-book-id');
+            const b = (state.books || []).find(function(x) { return x.id === bid; });
             if (!b || !b.fileId) return;
             const actions = card.querySelector('.book-actions');
             if (!actions || !actions.parentNode) return;
@@ -4596,15 +3978,13 @@
         });
       }
 
-      if (typeof window.renderBoard === 'function') {
-        const _origRender_ob = window.renderBoard;
-        window.renderBoard = function() {
-          _origRender_ob.apply(this, arguments);
-          setTimeout(renderOfflineBookBtns, 80);
-        };
-      }
+      const _origRender_ob = window.renderBoard;
+      window.renderBoard = function() {
+        if (typeof _origRender_ob === 'function') _origRender_ob.apply(this, arguments);
+        setTimeout(renderOfflineBookBtns, 40);
+      };
       setTimeout(renderOfflineBookBtns, 800);
     })();
-    </script>
+  </script>
 </body>
 </html>
