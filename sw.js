@@ -1,4 +1,4 @@
-const CACHE_NAME = 'lavender-pwa-v4';
+const CACHE_NAME = 'lavender-pwa-v5';
 const ASSETS = ['./', './index.html', './manifest.json'];
 
 self.addEventListener('install', function(e) {
@@ -25,8 +25,26 @@ self.addEventListener('fetch', function(e) {
   if (e.request.method !== 'GET') return;
   const url = new URL(e.request.url);
   if (url.origin !== location.origin) return;
+
+  if (e.request.mode === 'navigate') {
+    e.respondWith(
+      fetch(e.request).then(function(res) {
+        if (res && res.status === 200) {
+          const copy = res.clone();
+          caches.open(CACHE_NAME).then(function(c) { c.put('./index.html', copy); });
+        }
+        return res;
+      }).catch(function() {
+        return caches.match(e.request, { ignoreSearch: true }).then(function(hit) {
+          return hit || caches.match('./index.html') || caches.match('./');
+        });
+      })
+    );
+    return;
+  }
+
   e.respondWith(
-    caches.match(e.request).then(function(cached) {
+    caches.match(e.request, { ignoreSearch: true }).then(function(cached) {
       const fetchPromise = fetch(e.request).then(function(res) {
         if (res && res.status === 200) {
           const copy = res.clone();
