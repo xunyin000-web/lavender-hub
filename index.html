@@ -4371,6 +4371,214 @@
       }
       setTimeout(paintBookPageTextM, 700);
     })();
+    /* ========== 手机离线版：知识库 PDF / 文档本地缓存与离线阅读器 ========== */
+    (function setupMobileOfflineBooks() {
+      if (!document.getElementById('offlineBookStyleM')) {
+        const st = document.createElement('style');
+        st.id = 'offlineBookStyleM';
+        st.textContent =
+          '.bk-offline-btn { display:block; width:100%; margin-top:4px; padding:2px 4px; font-size:10px; font-weight:700; border-radius:5px; border:1px solid #d5daf5; background:rgba(255,255,255,0.88); color:#424ea3; cursor:pointer; text-align:center; }' +
+          '.bk-offline-btn.cached { background:#eaf5f0; color:#2a7a56; border-color:#bce3d0; }' +
+          '.bk-offline-btn:disabled { opacity:0.6; cursor:wait; }';
+        document.head.appendChild(st);
+      }
+
+      const DB_NAME = 'lavender_offline_books_v1';
+      const STORE_NAME = 'files';
+
+      function openBookDb() {
+        return new Promise(function(resolve, reject) {
+          const req = indexedDB.open(DB_NAME, 1);
+          req.onupgradeneeded = function(e) {
+            const db = e.target.result;
+            if (!db.objectStoreNames.contains(STORE_NAME)) {
+              db.createObjectStore(STORE_NAME, { keyPath: 'fileId' });
+            }
+          };
+          req.onsuccess = function() { resolve(req.result); };
+          req.onerror = function() { reject(req.error); };
+        });
+      }
+
+      function getCachedBook(fileId) {
+        if (!fileId) return Promise.resolve(null);
+        return openBookDb().then(function(db) {
+          return new Promise(function(resolve) {
+            const tx = db.transaction(STORE_NAME, 'readonly');
+            const req = tx.objectStore(STORE_NAME).get(fileId);
+            req.onsuccess = function() { resolve(req.result || null); };
+            req.onerror = function() { resolve(null); };
+          });
+        }).catch(function() { return null; });
+      }
+
+      function getAllCachedIds() {
+        return openBookDb().then(function(db) {
+          return new Promise(function(resolve) {
+            const tx = db.transaction(STORE_NAME, 'readonly');
+            const req = tx.objectStore(STORE_NAME).getAllKeys();
+            req.onsuccess = function() { resolve(new Set(req.result || [])); };
+            req.onerror = function() { resolve(new Set()); };
+          });
+        }).catch(function() { return new Set(); });
+      }
+
+      function saveCachedBook(record) {
+        return openBookDb().then(function(db) {
+          return new Promise(function(resolve, reject) {
+            const tx = db.transaction(STORE_NAME, 'readwrite');
+            tx.objectStore(STORE_NAME).put(record);
+            tx.oncomplete = function() { resolve(); };
+            tx.onerror = function() { reject(tx.error); };
+          });
+        });
+      }
+
+      function removeCachedBook(fileId) {
+        return openBookDb().then(function(db) {
+          return new Promise(function(resolve) {
+            const tx = db.transaction(STORE_NAME, 'readwrite');
+            tx.objectStore(STORE_NAME).delete(fileId);
+            tx.oncomplete = function() { resolve(); };
+          });
+        });
+      }
+
+      function base64ToBlob(b64, mime) {
+        const bin = atob(b64);
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        return new Blob([bytes], { type: mime || 'application/pdf' });
+      }
+
+      let _currentBlobUrl = '';
+      function openOfflineBlobViewer(title, blob) {
+        if (_currentBlobUrl) {
+          try { URL.revokeObjectURL(_currentBlobUrl); } catch (e) {}
+          _currentBlobUrl = '';
+        }
+        _currentBlobUrl = URL.createObjectURL(blob);
+        let overlay = document.getElementById('offlinePdfViewerOverlay');
+        if (!overlay) {
+          overlay = document.createElement('div');
+          overlay.id = 'offlinePdfViewerOverlay';
+          overlay.style.cssText = 'position:fixed;inset:0;z-index:100000;background:#fff;display:flex;flex-direction:column;';
+          overlay.innerHTML =
+            '<div style="display:flex;align-items:center;gap:8px;padding:10px 12px;background:#edeafa;border-bottom:1px solid #dfe3f4;">' +
+              '<span id="opvTitle" style="flex:1;font-size:13.5px;font-weight:700;color:#363e75;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"></span>' +
+              '<a id="opvExtLink" target="_blank" style="padding:4px 9px;font-size:12px;border-radius:7px;background:#fff;border:1px solid #bcc5e8;color:#424ea3;text-decoration:none;font-weight:600;">↗ 浏览器</a>' +
+              '<button type="button" id="opvCloseBtn" style="padding:4px 10px;font-size:12.5px;border-radius:7px;border:none;background:#5b68c4;color:#fff;font-weight:700;">✕ 关闭</button>' +
+            '</div>' +
+            '<iframe id="opvFrame" style="flex:1;width:100%;border:none;background:#f4f5fa;"></iframe>';
+          document.body.appendChild(overlay);
+          document.getElementById('opvCloseBtn').onclick = function() {
+            overlay.style.display = 'none';
+            document.getElementById('opvFrame').src = 'about:blank';
+            if (_currentBlobUrl) {
+              try { URL.revokeObjectURL(_currentBlobUrl); } catch (e) {}
+              _currentBlobUrl = '';
+            }
+          };
+        }
+        document.getElementById('opvTitle').textContent = '📖 ' + (title || '离线阅读');
+        document.getElementById('opvExtLink').href = _currentBlobUrl;
+        document.getElementById('opvFrame').src = _currentBlobUrl;
+        overlay.style.display = 'flex';
+      }
+
+      // 拦截打开文件：优先读取手机本地缓存，断网也能直接看
+      const _origOpenPreview_ob = window.openFilePreview;
+      window.openFilePreview = function(fileId, name, url, isForm, isDoc) {
+        if (!fileId) {
+          if (typeof _origOpenPreview_ob === 'function') _origOpenPreview_ob.apply(this, arguments);
+          return;
+        }
+        getCachedBook(fileId).then(function(rec) {
+          if (rec && rec.blob) {
+            openOfflineBlobViewer(name || rec.title, rec.blob);
+            return;
+          }
+          if (!navigator.onLine) {
+            alert('这本书尚未离线缓存，请联网后先点击书封上的「⬇ 缓存」按钮。');
+            return;
+          }
+          if (typeof _origOpenPreview_ob === 'function') {
+            _origOpenPreview_ob(fileId, name, url, isForm, isDoc);
+          }
+        });
+      };
+
+      window.handleToggleOfflineBook = function(e, bookId, btnEl) {
+        if (e) { e.stopPropagation(); e.preventDefault(); }
+        const b = (state.books || []).find(function(x) { return x.id === bookId; });
+        if (!b || !b.fileId) return;
+
+        if (btnEl.classList.contains('cached')) {
+          if (!confirm('移除《' + b.title + '》的离线缓存以释放手机空间？')) return;
+          removeCachedBook(b.fileId).then(function() { renderOfflineBookBtns(); });
+          return;
+        }
+        if (!navigator.onLine) {
+          alert('当前处于离线状态，需联网后才能下载缓存这本书。');
+          return;
+        }
+        btnEl.disabled = true;
+        btnEl.textContent = '缓存中...';
+        google.script.run.withSuccessHandler(function(res) {
+          const blob = base64ToBlob(res.base64, res.mimeType);
+          saveCachedBook({
+            fileId: b.fileId,
+            title: b.title,
+            mimeType: blob.type,
+            blob: blob,
+            size: blob.size,
+            savedAt: Date.now()
+          }).then(function() {
+            btnEl.disabled = false;
+            renderOfflineBookBtns();
+          }).catch(function(err) {
+            btnEl.disabled = false;
+            btnEl.textContent = '⬇ 缓存';
+            alert('手机存储空间不足，缓存失败：' + (err && err.message ? err.message : err));
+          });
+        }).withFailureHandler(function(err) {
+          btnEl.disabled = false;
+          btnEl.textContent = '⬇ 缓存';
+          alert('缓存失败：' + (err && err.message ? err.message : err));
+        }).getDriveFileBlobBase64(b.fileId);
+      };
+
+      function renderOfflineBookBtns() {
+        if (state.activeBoard !== '知识库') return;
+        getAllCachedIds().then(function(cachedSet) {
+          document.querySelectorAll('#mBoardBody .book-card').forEach(function(card) {
+            const old = card.querySelector('.bk-offline-btn');
+            if (old) old.remove();
+            const titleText = (card.querySelector('.book-title')?.textContent || '').trim();
+            const b = (state.books || []).find(function(x) { return x.title === titleText; });
+            if (!b || !b.fileId) return;
+            const actions = card.querySelector('.book-actions');
+            if (!actions || !actions.parentNode) return;
+            const isCached = cachedSet.has(b.fileId);
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'bk-offline-btn' + (isCached ? ' cached' : '');
+            btn.textContent = isCached ? '✓ 已离线' : '⬇ 缓存';
+            btn.onclick = function(ev) { window.handleToggleOfflineBook(ev, b.id, btn); };
+            actions.parentNode.insertBefore(btn, actions);
+          });
+        });
+      }
+
+      if (typeof window.renderBoard === 'function') {
+        const _origRender_ob = window.renderBoard;
+        window.renderBoard = function() {
+          _origRender_ob.apply(this, arguments);
+          setTimeout(renderOfflineBookBtns, 80);
+        };
+      }
+      setTimeout(renderOfflineBookBtns, 800);
+    })();
     </script>
 </body>
 </html>
