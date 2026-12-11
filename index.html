@@ -972,6 +972,26 @@
     function getSysJsonNote(tagName, defVal) { const cfg = state.notes.find(function(n) { return n && n.tag === tagName; }); if (!cfg || !cfg.content) return defVal; try { return JSON.parse(cfg.content) || defVal; } catch (e) { return defVal; } }
     function applyCloudOrder(orderArr, items, getKey) { if (!Array.isArray(orderArr) || !orderArr.length) return items; return items.slice().sort(function(a, b) { const ia = orderArr.indexOf(getKey(a)), ib = orderArr.indexOf(getKey(b)); if (ia === -1 && ib === -1) return 0; if (ia === -1) return 1; if (ib === -1) return -1; return ia - ib; }); }
     function openQuickLink(url, title) { if (url && url.indexOf('docs.google.com/forms/') >= 0) { const m = url.match(/\/d\/([-\w]{25,})/); openPreview(m ? m[1] : '', title, url, true); } else window.open(url, '_blank'); }
+    function parseCardNoteTag(tag) {
+      const s = String(tag || '');
+      if (s.indexOf('__CARD__:') !== 0) return null;
+      const rest = s.slice(9);
+      const sep = rest.indexOf('::');
+      if (sep >= 0) return { cardId: rest.slice(0, sep), subTag: rest.slice(sep + 2) };
+      return { cardId: rest, subTag: '' };
+    }
+    if (state.showSubCardsOnBoard === undefined) state.showSubCardsOnBoard = true;
+    function toggleBoardSubCardsM() {
+      state.showSubCardsOnBoard = !state.showSubCardsOnBoard;
+      const btn = document.getElementById('mToggleSubCardsBtn');
+      if (btn) {
+        btn.textContent = state.showSubCardsOnBoard ? '🧩 含子卡' : '🧩 仅大卡';
+        btn.style.background = state.showSubCardsOnBoard ? '#eef0fc' : '';
+        btn.style.color = state.showSubCardsOnBoard ? '#424ea3' : '';
+        btn.style.fontWeight = state.showSubCardsOnBoard ? '700' : '';
+      }
+      renderBoard();
+    }
     function switchBoard(cat, btn) {
       state.activeBoard = cat; state.activeSubTag = '';
       document.querySelectorAll('#mBoardTabs .pill-btn').forEach(function(b) { b.classList.remove('active'); });
@@ -979,10 +999,216 @@
       const bar = document.getElementById('mBoardTopBar');
       if (cat === '知识库') bar.innerHTML = '';
       else if (cat === '笔记书架') bar.innerHTML = '<button class="btn-primary" style="padding:4px 10px;font-size:12px;" onclick="createShelfNote()">+ 笔记</button>';
-      else bar.innerHTML = '<button class="btn-primary" style="padding:4px 10px;font-size:12px;" onclick="openCardOverlay(null, null, true)">+ 卡片</button>';
+      else bar.innerHTML =
+        '<button class="btn-ghost" id="mToggleSubCardsBtn" style="padding:4px 9px;font-size:12px;' + (state.showSubCardsOnBoard ? 'background:#eef0fc;color:#424ea3;font-weight:700;' : '') + '" onclick="toggleBoardSubCardsM()">' + (state.showSubCardsOnBoard ? '🧩 含子卡' : '🧩 仅大卡') + '</button>' +
+        '<button class="btn-primary" style="padding:4px 10px;font-size:12px;" onclick="openCardOverlay(null, null, true)">+ 卡片</button>';
       renderBoard();
     }
+    (function initBoardTopSubToggleM() {
+      const bar = document.getElementById('mBoardTopBar');
+      if (bar && !document.getElementById('mToggleSubCardsBtn')) {
+        const b = document.createElement('button');
+        b.className = 'btn-ghost'; b.id = 'mToggleSubCardsBtn';
+        b.style.cssText = 'padding:4px 9px;font-size:12px;background:#eef0fc;color:#424ea3;font-weight:700;';
+        b.textContent = '🧩 含子卡';
+        b.onclick = toggleBoardSubCardsM;
+        bar.insertBefore(b, bar.firstChild);
+      }
+    })();
     function createShelfNote() { openNoteOverlay(null, true, '', ''); window._editingShelfNote = true; const t = document.getElementById('mnTag'); if (t) { t.value = ''; t.placeholder = '书架分层'; } }
+    function renderNoteBookshelf(body) {
+      const linkedIds = new Set(getSysJsonNote(SHELF_CFG_TAG, []));
+      const shelfNotes = state.notes.filter(function(n) { return !n.archived && !isSysShelfCfg(n) && !isSubNote(n) && (isShelfOnlyNote(n) || linkedIds.has(n.id)); });
+      if (!shelfNotes.length) { body.innerHTML = '<div class="empty-msg">📖 书架为空</div>'; return; }
+      const groups = {};
+      shelfNotes.forEach(function(n) {
+        let g = '未分类';
+        const cn = parseCardNoteTag(n.tag);
+        if (isShelfOnlyNote(n)) g = n.tag.slice(10).trim() || '未分类';
+        else if (cn) { const c = state.cards.find(function(x) { return x.id === cn.cardId; }); g = '🗂️ ' + (c ? c.title : '卡片'); }
+        else if (n.tag && n.tag.trim()) g = n.tag.trim();
+        if (!groups[g]) groups[g] = []; groups[g].push(n);
+      });
+      const cloudOrder = getSysJsonNote(SHELF_ORDER_TAG, {});
+      const rawKeys = Object.keys(groups).sort(function(a, b) { return a === '未分类' ? 1 : (b === '未分类' ? -1 : 0); });
+      const keys = applyCloudOrder(cloudOrder['nshelf_cats'], rawKeys, function(k) { return k; });
+      const renderSpine = function(n, idx) {
+        const cn = parseCardNoteTag(n.tag), cid = cn ? cn.cardId : '';
+        const bg = (!n.color || n.color === '#ffffff') ? '#f6f4fd' : n.color, h = 136 + (((n.title || '').length * 7 + idx * 11) % 20);
+        const badge = cn ? '卡' : (!isShelfOnlyNote(n) ? '联' : '');
+        return '<div class="v-book-spine" style="height:' + h + 'px;background:' + esc(bg) + ';" onclick="openNoteOverlay(\'' + esc(n.id) + '\', false, \'' + esc(cid) + '\', \'\')"><div class="v-spine-band"></div><div class="v-spine-title">' + esc(n.title || '无标题') + '</div><div style="width:100%;display:flex;flex-direction:column;align-items:center;gap:2px;"><span class="v-spine-badge">' + badge + '</span><div class="v-spine-band"></div></div></div>';
+      };
+      body.innerHTML = keys.map(function(k) {
+        const orderedNotes = applyCloudOrder(cloudOrder['nshelf_books_' + k], groups[k], function(n) { return n.id; });
+        return '<div class="v-shelf-section"><div class="v-shelf-header"><span>✦ ' + esc(k) + ' ' + orderedNotes.length + '</span></div><div class="v-shelf-row">' + orderedNotes.map(renderSpine).join('') + '</div></div>';
+      }).join('');
+    }
+    function renderBoard() {
+      const cat = state.activeBoard, body = document.getElementById('mBoardBody');
+      if (cat === '笔记书架') { renderNoteBookshelf(body); return; }
+      if (cat === '知识库') {
+        if (!state.books.length) { body.innerHTML = '<div class="empty-msg">❀ 书柜为空</div>'; return; }
+        const tagGroups = {}, untagged = [], finished = [];
+        state.books.forEach(function(b) { if (b.isFinished) finished.push(b); else if (b.tag && b.tag.trim()) { const t = b.tag.trim(); if (!tagGroups[t]) tagGroups[t] = []; tagGroups[t].push(b); } else untagged.push(b); });
+        const renderBookCard = function(b) {
+          const isForm = b.typeLabel === '表单' || (b.url && b.url.indexOf('/forms/') >= 0), prog = b.isFinished ? 100 : (Number(b.progress) || 0);
+          return '<div class="book-slot"><div class="book-card ' + (b.isFinished ? 'is-done' : '') + '" data-book-id="' + esc(b.id) + '" style="background:' + esc(b.color || '#ebeefc') + ';" onclick="openPreview(\'' + esc(b.fileId) + '\',\'' + esc(b.title) + '\',\'' + esc(b.url) + '\',' + isForm + ')"><div class="book-spine-line"></div><div style="display:flex;justify-content:space-between;align-items:center;"><span class="book-badge">' + esc(b.typeLabel || '资料') + '</span><span style="font-size:10px;font-weight:700;color:' + (b.isFinished ? '#2a7a56' : '#424ea3') + ';">' + (b.isFinished ? '✓' : (prog > 0 ? prog + '%' : '')) + '</span></div><div class="book-title">' + esc(b.title) + '</div><div><div class="book-actions" onclick="event.stopPropagation()"><a class="book-act-btn" href="' + esc(b.url) + '" target="_blank">↗</a></div></div></div></div>';
+        };
+        const renderShelf = function(title, list, extraClass) { if (!list.length) return ''; return '<div class="shelf-section ' + (extraClass || '') + '"><div class="shelf-header"><span>' + title + ' ' + list.length + '</span></div><div class="bookshelf-grid">' + list.map(renderBookCard).join('') + '</div></div>'; };
+        let sHtml = ''; Object.keys(tagGroups).forEach(function(tag) { sHtml += renderShelf('✦ ' + esc(tag), tagGroups[tag], ''); });
+        sHtml += renderShelf('✧ 未分类', untagged, ''); sHtml += renderShelf('🍀 已读完', finished, 'is-finished-shelf');
+        body.innerHTML = sHtml; return;
+      }
+      const links = state.quickLinks.filter(function(l) { return l.category === cat; });
+      const allTop = state.cards.filter(function(c) {
+        if (!c.parentId) return c.category === cat;
+        if (!state.showSubCardsOnBoard) return false;
+        const parent = state.cards.find(function(p) { return p.id === c.parentId; });
+        return parent ? (parent.category === cat) : (c.category === cat);
+      });
+      const subTags = [...new Set(allTop.map(function(c) { return (c.subType || '').trim(); }).filter(Boolean))];
+      const cards = state.activeSubTag ? allTop.filter(function(c) { return (c.subType || '').trim() === state.activeSubTag; }) : allTop;
+      let html = '';
+      if (links.length > 0) html += '<div class="quick-links-bar"><span style="font-size:11.5px;font-weight:700;color:#644094;">⚡</span>' + links.map(function(l) { return '<a class="ql-chip" style="background:' + esc(l.color || '#fff') + ';" href="javascript:void(0)" onclick="openQuickLink(\'' + esc(l.url) + '\',\'' + esc(l.title) + '\')">' + esc(l.title) + '</a>'; }).join('') + '</div>';
+      if (subTags.length) html += '<div class="h-scroll-bar"><button class="pill-btn ' + (!state.activeSubTag ? 'active' : '') + '" onclick="state.activeSubTag=\'\';renderBoard();">全部</button>' + subTags.map(function(t) { return '<button class="pill-btn ' + (state.activeSubTag === t ? 'active' : '') + '" onclick="state.activeSubTag=\'' + esc(t) + '\';renderBoard();">' + esc(t) + '</button>'; }).join('') + '</div>';
+      if (!cards.length) { body.innerHTML = html + '<div class="empty-msg">暂无卡片</div>'; return; }
+      const active = cards.filter(function(c) { return c.status !== '已完成'; }), done = cards.filter(function(c) { return c.status === '已完成'; });
+      const renderOne = function(c) {
+        const isDone = c.status === '已完成', stClass = isDone ? 'st-done' : c.status === '进行中' ? 'st-doing' : 'st-todo';
+        const subs = state.cards.filter(function(x) { return x.parentId === c.id; }), ckList = parseCardChecklist(c.checklist);
+        const hideProg = !subs.length && !ckList.length && Number(c.currentVal || 0) === 0 && Number(c.targetVal) === 0;
+        const pct = subs.length ? Math.round(subs.reduce(function(s, x) { return s + (x.progress || 0); }, 0) / subs.length) : (c.progress || 0);
+        const parentCard = c.parentId ? state.cards.find(function(x) { return x.id === c.parentId; }) : null;
+        const cardStyles = [];
+        if (c.color) cardStyles.push('background:' + esc(c.color));
+        if (c.parentId) cardStyles.push('border-left:3.5px solid #8c98d6');
+        const bgStyle = cardStyles.length ? ('style="' + cardStyles.join(';') + ';"') : '';
+        const coverUrl = c.parentId ? '' : getCardCover(c.linkUrl);
+        const chips = subs.slice(0, 3).map(function(sc) { return '<span class="l-chip l-chip-sub" onclick="event.stopPropagation();openCardOverlay(\'' + esc(sc.id) + '\',null,false)">🧩 ' + esc(sc.title) + '</span>'; }).join('');
+        const dateBadges = formatCardDateBadges(c.startDate, c.dueDate);
+        const parentTagHtml = c.parentId ? '<span class="k-tag" style="background:#eef0fd;color:#424ea3;border-color:#c2caf5;">↳ 🧩 ' + esc(parentCard ? parentCard.title : '大卡片') + '</span>' : '';
+        return '<div class="k-card ' + (isDone ? 'is-done ' : '') + (coverUrl ? 'has-cover' : '') + '" ' + bgStyle + ' onclick="openCardOverlay(\'' + esc(c.id) + '\', null, false)">' +
+          (coverUrl ? '<div class="k-card-cover" style="background-image:url(\'' + esc(coverUrl) + '\');"></div>' : '') +
+          '<div class="k-top"><div style="display:flex;gap:4px;flex-wrap:wrap;align-items:center;"><span class="k-tag">' + esc(c.subType || c.category) + '</span>' + parentTagHtml + '</div><span class="k-status ' + stClass + '">' + esc(c.status) + '</span></div>' +
+          '<div class="k-title">' + esc(c.title) + '</div>' +
+          (hideProg ? '' : '<div class="progress-wrap"><div class="progress-bar"><div class="progress-fill" style="width:' + pct + '%"></div></div><span>' + pct + '%</span></div>') +
+          (chips ? '<div class="linked-chips">' + chips + '</div>' : '') +
+          (dateBadges ? '<div style="display:flex;gap:5px;flex-wrap:wrap;margin-top:2px;">' + dateBadges + '</div>' : '') + '</div>';
+      };
+      html += active.map(renderOne).join('');
+      if (done.length) html += '<div style="font-size:12px;color:var(--text-muted);margin:10px 0 6px;font-weight:700;">🍀 已完成 ' + done.length + '</div>' + done.map(renderOne).join('');
+      body.innerHTML = html;
+    }
+
+    /* ========== 卡片编辑 + 防重复唯一 ID 锁定 ========== */
+    function updateMobileCoverPreview() { const b = document.getElementById('mcCoverBanner'), u = normalizeImgUrl(document.getElementById('mcCoverUrl').value); if (u && !document.getElementById('mcParentId').value) { b.style.backgroundImage = 'url("' + u.replace(/"/g, '%22') + '")'; b.style.display = 'block'; } else { b.style.display = 'none'; b.style.backgroundImage = ''; } }
+    function pickCardColor(color, el) { state.editingCardColor = color || ''; document.getElementById('mCardOverlay').style.background = state.editingCardColor || '#fcfcff'; const sw = document.querySelectorAll('#mcColorSwatches .c-swatch'); sw.forEach(function(s) { s.classList.remove('selected'); }); if (el) el.classList.add('selected'); else { let m = false; sw.forEach(function(s) { if (s.getAttribute('data-color') === state.editingCardColor) { s.classList.add('selected'); m = true; } }); if (!m && state.editingCardColor) { const cp = document.getElementById('mcCustomColor'); if (cp) cp.value = state.editingCardColor; } } }
+    function pickNoteColor(color, el) { state.editingNoteColor = color || '#ffffff'; document.getElementById('mNoteOverlay').style.background = state.editingNoteColor; const sw = document.querySelectorAll('#mnColorSwatches .c-swatch'); sw.forEach(function(s) { s.classList.remove('selected'); }); if (el) el.classList.add('selected'); else { let m = false; sw.forEach(function(s) { if (s.getAttribute('data-color') === state.editingNoteColor) { s.classList.add('selected'); m = true; } }); if (!m && state.editingNoteColor) { const cp = document.getElementById('mnCustomColor'); if (cp) cp.value = state.editingNoteColor; } } }
+
+    function openCardOverlay(cardId, presetParentId, startEdit) {
+      if (typeof _mCloudTimer !== 'undefined') clearTimeout(_mCloudTimer);
+      state.activeCardNoteTag = '';
+      const ov = document.getElementById('mCardOverlay');
+      if (cardId) {
+        const cleanId = String(cardId).trim();
+        const c = state.cards.find(function(x) { return String(x.id).trim() === cleanId; });
+        if (!c) return;
+        document.getElementById('mcId').value = String(c.id).trim();
+        document.getElementById('mcParentId').value = c.parentId || '';
+        document.getElementById('mcTitle').value = c.title;
+        document.getElementById('mcCat').value = c.category;
+        document.getElementById('mcStatus').value = c.status;
+        document.getElementById('mcSubType').value = c.subType || '';
+        document.getElementById('mcStart').value = c.startDate || '';
+        document.getElementById('mcDue').value = c.dueDate || '';
+        document.getElementById('mcCur').value = c.currentVal || 0;
+        document.getElementById('mcTar').value = (c.targetVal === 0 || c.targetVal === '0') ? 0 : (c.targetVal || 100);
+        pickCardColor(c.color || '');
+        state.editingLinks = getVisibleCardLinks(c.linkUrl);
+        document.getElementById('mcCoverUrl').value = getCardCover(c.linkUrl);
+        state.editingChecklist = parseCardChecklist(c.checklist);
+        loadContentIntoEditor('card', c.note || '');
+        switchProgMode(state.editingChecklist.length ? 'checklist' : 'number');
+      } else {
+        const pid = presetParentId || '';
+        document.getElementById('mcId').value = '';
+        document.getElementById('mcParentId').value = pid;
+        document.getElementById('mcTitle').value = '';
+        document.getElementById('mcCat').value = (state.activeBoard === '知识库' || state.activeBoard === '笔记书架') ? '目标' : state.activeBoard;
+        document.getElementById('mcStatus').value = '进行中';
+        document.getElementById('mcSubType').value = pid ? '子任务' : (state.activeSubTag || '');
+        document.getElementById('mcStart').value = '';
+        document.getElementById('mcDue').value = '';
+        document.getElementById('mcCur').value = 0;
+        document.getElementById('mcTar').value = 100;
+        pickCardColor('');
+        state.editingLinks = [];
+        document.getElementById('mcCoverUrl').value = '';
+        state.editingChecklist = [];
+        loadContentIntoEditor('card', '');
+        switchProgMode('number');
+      }
+      document.getElementById('mcBackParent').style.display = document.getElementById('mcParentId').value ? 'inline-block' : 'none';
+      document.getElementById('mcCoverGroup').style.display = document.getElementById('mcParentId').value ? 'none' : 'block';
+      updateMobileCoverPreview(); renderLinkedChips(); updatePct();
+      setCardEditMode(cardId ? !!startEdit : true);
+      ov.classList.add('show');
+    }
+
+    function setCardEditMode(isEdit) {
+      state.cardEditMode = !!isEdit;
+      const ov = document.getElementById('mCardOverlay'), curId = document.getElementById('mcId').value, curPid = document.getElementById('mcParentId').value;
+      ov.classList.toggle('is-readonly', !state.cardEditMode);
+      document.getElementById('mcEditBtn').style.display = state.cardEditMode ? 'none' : 'inline-block';
+      document.getElementById('mcSaveBtn').style.display = state.cardEditMode ? 'inline-block' : 'none';
+      document.getElementById('mcDelBtn').style.display = (state.cardEditMode && curId) ? 'inline-block' : 'none';
+      ov.querySelectorAll('input[type="text"], input[type="date"], input[type="number"], input[type="url"], textarea').forEach(function(el) { el.readOnly = !state.cardEditMode; });
+      ov.querySelectorAll('select').forEach(function(el) { el.disabled = !state.cardEditMode; });
+      document.getElementById('mcArticle').setAttribute('contenteditable', state.cardEditMode ? 'true' : 'false');
+      renderSubCards((curId && !curPid) ? curId : ''); renderCardChildNotes(curId); renderCkList(); renderEditorUI('card');
+    }
+    function renderCardChildNotes(cardId) {
+      const grp = document.getElementById('mcNotesGroup'), box = document.getElementById('mcNotesList');
+      if (!cardId) { grp.style.display = 'none'; return; }
+      const allCardNotes = state.notes.filter(function(n) {
+        if (n.archived) return false;
+        const cn = parseCardNoteTag(n.tag);
+        return cn && cn.cardId === String(cardId);
+      });
+      grp.style.display = 'block';
+      const tags = [...new Set(allCardNotes.map(function(n) { return (parseCardNoteTag(n.tag)?.subTag || '').trim(); }).filter(Boolean))];
+      if (state.activeCardNoteTag && tags.indexOf(state.activeCardNoteTag) === -1) state.activeCardNoteTag = '';
+
+      let bar = document.getElementById('mcNotesTagBar');
+      if (!bar) {
+        bar = document.createElement('div');
+        bar.id = 'mcNotesTagBar';
+        bar.className = 'h-scroll-bar';
+        bar.style.cssText = 'margin-bottom:6px;padding-bottom:2px;';
+        box.parentNode.insertBefore(bar, box);
+      }
+      if (tags.length) {
+        bar.style.display = 'flex';
+        bar.innerHTML = '<button type="button" class="pill-btn ' + (!state.activeCardNoteTag ? 'active' : '') + '" style="padding:2px 8px;font-size:11px;" onclick="state.activeCardNoteTag=\'\';renderCardChildNotes(\'' + esc(cardId) + '\')">全部</button>' +
+          tags.map(function(t) {
+            return '<button type="button" class="pill-btn ' + (state.activeCardNoteTag === t ? 'active' : '') + '" style="padding:2px 8px;font-size:11px;" onclick="state.activeCardNoteTag=\'' + esc(t) + '\';renderCardChildNotes(\'' + esc(cardId) + '\')">' + esc(t) + '</button>';
+          }).join('');
+      } else {
+        bar.style.display = 'none';
+        bar.innerHTML = '';
+      }
+
+      const list = state.activeCardNoteTag
+        ? allCardNotes.filter(function(n) { return (parseCardNoteTag(n.tag)?.subTag || '').trim() === state.activeCardNoteTag; })
+        : allCardNotes;
+
+      box.innerHTML = list.length ? list.map(function(n) {
+        const subTag = (parseCardNoteTag(n.tag)?.subTag || '').trim();
+        const tagBadge = subTag ? ' <small style="background:rgba(255,255,255,0.88);padding:0 5px;border-radius:4px;font-size:10px;color:#525eb5;border:1px solid #d5daf5;">' + esc(subTag) + '</small>' : '';
+        return '<span class="l-chip l-chip-note" ' + (n.color ? 'style="background:' + esc(n.color) + ';"' : '') + ' onclick="openNoteOverlay(\'' + esc(n.id) + '\', false, \'' + esc(cardId) + '\', \'\')">📄 <span>' + esc(n.title || '无标题') + '</span>' + tagBadge + '</span>';
+      }).join('') : '<span style="font-size:12px;color:#9aa0b8;">无</span>';
+    }
+    function createCardChildNote() { const cid = document.getElementById('mcId').value; if (!cid) { alert('请先保存卡片'); return; } openNoteOverlay(null, true, cid, ''); }
     function renderNoteBookshelf(body) {
       const linkedIds = new Set(getSysJsonNote(SHELF_CFG_TAG, []));
       const shelfNotes = state.notes.filter(function(n) { return !n.archived && !isSysShelfCfg(n) && !isSubNote(n) && (isShelfOnlyNote(n) || linkedIds.has(n.id)); });
@@ -1330,19 +1556,31 @@
     }
     function createShelfChildNote() { const pid = document.getElementById('mnId').value; if (!pid) { alert('请先保存'); return; } openNoteOverlay(null, true, '', pid); }
     function openNoteOverlay(noteId, startEdit, cardId, parentNoteId) {
+      if (typeof _mCloudTimer !== 'undefined') clearTimeout(_mCloudTimer);
       const ov = document.getElementById('mNoteOverlay'); window._editingShelfNote = false;
-      document.getElementById('mnCardId').value = cardId || ''; document.getElementById('mnParentNoteId').value = parentNoteId || '';
-      document.getElementById('mnMetaRow').style.display = (cardId || parentNoteId) ? 'none' : 'grid';
+      const pinBox = document.getElementById('mnPinned')?.parentNode;
       if (noteId) {
         const n = state.notes.find(function(x) { return x.id === noteId; }); if (!n) return;
+        const cn = parseCardNoteTag(n.tag);
+        const realCardId = cardId || (cn ? cn.cardId : '');
+        document.getElementById('mnCardId').value = realCardId;
+        document.getElementById('mnParentNoteId').value = parentNoteId || '';
+        document.getElementById('mnMetaRow').style.display = parentNoteId ? 'none' : 'grid';
+        if (pinBox) pinBox.style.display = realCardId ? 'none' : 'flex';
         document.getElementById('mnId').value = n.id; document.getElementById('mnTitle').value = n.title;
         if (isShelfOnlyNote(n)) { window._editingShelfNote = true; document.getElementById('mnTag').value = n.tag.slice(10); }
         else if (isSubNote(n)) { document.getElementById('mnParentNoteId').value = n.tag.slice(12); document.getElementById('mnMetaRow').style.display = 'none'; document.getElementById('mnTag').value = ''; }
-        else document.getElementById('mnTag').value = (n.tag && n.tag.indexOf('__CARD__:') === 0) ? '' : (n.tag || '');
+        else if (cn) document.getElementById('mnTag').value = cn.subTag || '';
+        else document.getElementById('mnTag').value = n.tag || '';
         document.getElementById('mnArchived').value = n.archived ? '1' : '0'; document.getElementById('mnPinned').checked = !!n.pinned;
         pickNoteColor(n.color || '#ffffff'); loadContentIntoEditor('note', n.content || '');
       } else {
-        document.getElementById('mnId').value = ''; document.getElementById('mnTitle').value = ''; document.getElementById('mnTag').value = (cardId || parentNoteId) ? '' : (state.activeNoteTag || '');
+        document.getElementById('mnCardId').value = cardId || '';
+        document.getElementById('mnParentNoteId').value = parentNoteId || '';
+        document.getElementById('mnMetaRow').style.display = parentNoteId ? 'none' : 'grid';
+        if (pinBox) pinBox.style.display = cardId ? 'none' : 'flex';
+        document.getElementById('mnId').value = ''; document.getElementById('mnTitle').value = '';
+        document.getElementById('mnTag').value = parentNoteId ? '' : (cardId ? (state.activeCardNoteTag || '') : (state.activeNoteTag || ''));
         document.getElementById('mnArchived').value = '0'; document.getElementById('mnPinned').checked = false;
         pickNoteColor(cardId ? (state.editingCardColor || '#ffffff') : '#ffffff'); loadContentIntoEditor('note', '');
       }
@@ -1370,7 +1608,7 @@
       idEl.value = finalId;
 
       const cid = document.getElementById('mnCardId').value, pnid = document.getElementById('mnParentNoteId').value, rawTag = document.getElementById('mnTag').value.trim();
-      const tagVal = cid ? ('__CARD__:' + cid) : (pnid ? ('__SUBNOTE__:' + pnid) : (window._editingShelfNote ? ('__SHELF__:' + rawTag) : rawTag));
+      const tagVal = cid ? ('__CARD__:' + cid + (rawTag ? ('::' + rawTag) : '')) : (pnid ? ('__SUBNOTE__:' + pnid) : (window._editingShelfNote ? ('__SHELF__:' + rawTag) : rawTag));
       const payload = { id: finalId, title: title || '无标题', content: content, color: state.editingNoteColor, pinned: document.getElementById('mnPinned').checked, tag: tagVal, archived: document.getElementById('mnArchived').value === '1' };
       const localNote = Object.assign({ updatedAt: '刚刚' }, payload);
       const idx = state.notes.findIndex(function(x) { return x.id === finalId; }); if (idx >= 0) state.notes[idx] = localNote; else state.notes.unshift(localNote);
@@ -1726,7 +1964,7 @@
       const cid = document.getElementById('mnCardId').value;
       const pnid = document.getElementById('mnParentNoteId').value;
       const rawTag = document.getElementById('mnTag').value.trim();
-      const tagVal = cid ? ('__CARD__:' + cid) : (pnid ? ('__SUBNOTE__:' + pnid) : (window._editingShelfNote ? ('__SHELF__:' + rawTag) : rawTag));
+      const tagVal = cid ? ('__CARD__:' + cid + (rawTag ? ('::' + rawTag) : '')) : (pnid ? ('__SUBNOTE__:' + pnid) : (window._editingShelfNote ? ('__SHELF__:' + rawTag) : rawTag));
       return {
         id: finalId, cid: cid, pnid: pnid,
         payload: {
@@ -1816,7 +2054,9 @@
       }
     }
 
-    function scheduleMobileAutoSave() {
+    function scheduleMobileAutoSave(e) {
+      const tid = e && e.target ? e.target.id : '';
+      if (tid === 'mcNewSub' || tid === 'mcNewCk' || tid === 'mcCardNoteSearchInp' || tid === 'mnLinkSearchInp') return;
       clearTimeout(_mCloudTimer);
       _mCloudTimer = setTimeout(silentAutoSaveMobile, 4000);
     }
