@@ -3100,190 +3100,248 @@
       setTimeout(enhanceMobileShelfUI, 600);
     })();
 
-    /* ========== 手机版：笔记段落内插图 ========== */
-    (function setupMobileNoteImages() {
-      if (!document.getElementById('noteImgStyleM')) {
+    /* ========== 手机版：云端硬盘网格选图插图（仅限云端，禁止本地上传） ========== */
+    (function setupMobileDriveImagePicker() {
+      if (!document.getElementById('driveImgPickerStyleM')) {
         const st = document.createElement('style');
-        st.id = 'noteImgStyleM';
-        st.textContent = '#mNoteOverlay img.note-inline-img { max-width:100%; height:auto; border-radius:8px; margin:8px 0; display:block; box-shadow:0 2px 8px rgba(56,65,130,0.1); }';
+        st.id = 'driveImgPickerStyleM';
+        st.textContent =
+          '#mNoteOverlay img.note-inline-img, #mCardOverlay img.note-inline-img { max-width:100%; max-height:360px; width:auto; height:auto; border-radius:8px; margin:8px 0; display:block; box-shadow:0 2px 8px rgba(56,65,130,0.1); }' +
+          '.dip-folder-grid-m { display:grid; grid-template-columns:repeat(2, 1fr); gap:6px; margin-bottom:10px; }' +
+          '.dip-folder-card-m { display:flex; align-items:center; gap:6px; padding:7px 8px; background:#f3f4fc; border:1px solid #dce0f4; border-radius:8px; font-size:12px; font-weight:700; color:#363e75; overflow:hidden; }' +
+          '.dip-folder-card-m span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }' +
+          '.dip-img-grid-m { display:grid; grid-template-columns:repeat(3, 1fr); gap:7px; }' +
+          '.dip-img-card-m { background:#fff; border:1px solid #dfe3f4; border-radius:8px; overflow:hidden; display:flex; flex-direction:column; }' +
+          '.dip-thumb-box-m { width:100%; height:76px; background:#f5f6fc; display:flex; align-items:center; justify-content:center; overflow:hidden; }' +
+          '.dip-thumb-box-m img { width:100%; height:100%; object-fit:cover; display:block; }' +
+          '.dip-img-name-m { padding:3px 5px; font-size:10.5px; color:#3d4466; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; background:#fcfcff; border-top:1px solid #f0f1f8; }';
         document.head.appendChild(st);
       }
+
+      let _targetCtxM = 'note';
       let _savedRangeM = null;
-      function getEditorElM() {
-        const ov = document.getElementById('mNoteOverlay');
-        return ov ? ov.querySelector('[contenteditable="true"]') : null;
+      let _savedEdElM = null;
+      let _dipStackM = [{ id: '', name: '根目录' }];
+      let _dipFoldersM = [];
+      let _dipImagesM = [];
+
+      function resolveTargetEditorM(ctx) {
+        if (ctx === 'note') {
+          if (editorMode.note !== 'article') {
+            if (_savedEdElM && document.getElementById('mnOutliner')?.contains(_savedEdElM)) return _savedEdElM;
+            return document.querySelector('#mnOutliner .wf-ed-text[contenteditable="true"]');
+          }
+          return document.getElementById('mnArticle');
+        } else {
+          if (editorMode.card !== 'article') {
+            if (_savedEdElM && document.getElementById('mcOutliner')?.contains(_savedEdElM)) return _savedEdElM;
+            return document.querySelector('#mcOutliner .wf-ed-text[contenteditable="true"]');
+          }
+          return document.getElementById('mcArticle');
+        }
       }
-      function saveSelectionM() {
-        const ed = getEditorElM(), sel = window.getSelection();
-        if (!ed || !sel || !sel.rangeCount) return;
-        const r = sel.getRangeAt(0);
-        if (ed.contains(r.commonAncestorContainer)) _savedRangeM = r.cloneRange();
+
+      function saveCursorM(ctx) {
+        _targetCtxM = ctx;
+        const sel = window.getSelection();
+        const container = document.getElementById(ctx === 'note' ? 'mNoteOverlay' : 'mCardOverlay');
+        if (container && sel && sel.rangeCount) {
+          const r = sel.getRangeAt(0);
+          const node = r.commonAncestorContainer;
+          const ed = (node.nodeType === 1 ? node : node.parentElement)?.closest('[contenteditable="true"]');
+          if (ed && container.contains(ed)) {
+            _savedEdElM = ed;
+            _savedRangeM = r.cloneRange();
+            return;
+          }
+        }
+        _savedEdElM = resolveTargetEditorM(ctx);
+        _savedRangeM = null;
       }
-      function compressImageFileM(file, callback) {
-        const reader = new FileReader();
-        reader.onload = function(e) {
-          const img = new Image();
-          img.onload = function() {
-            const maxW = 1080;
-            let w = img.width, h = img.height;
-            if (w > maxW) { h = Math.round(h * (maxW / w)); w = maxW; }
-            const canvas = document.createElement('canvas');
-            canvas.width = w; canvas.height = h;
-            canvas.getContext('2d').drawImage(img, 0, 0, w, h);
-            callback(canvas.toDataURL('image/jpeg', 0.8));
-          };
-          img.onerror = function() { callback(e.target.result); };
-          img.src = e.target.result;
-        };
-        reader.readAsDataURL(file);
+
+      function ensurePickerModalM() {
+        let modal = document.getElementById('driveImgPickerModalM');
+        if (!modal) {
+          modal = document.createElement('div');
+          modal.id = 'driveImgPickerModalM';
+          modal.style.cssText = 'display:none;position:fixed;inset:0;background:rgba(30,34,60,0.48);z-index:99999;align-items:center;justify-content:center;padding:14px;';
+          modal.onclick = function(e) { if (e.target === modal) modal.style.display = 'none'; };
+          modal.innerHTML =
+            '<div style="background:#fff;border-radius:16px;width:100%;max-width:410px;padding:14px;box-shadow:0 10px 30px rgba(0,0,0,0.22);">' +
+              '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:9px;">' +
+                '<b style="font-size:14.5px;color:#3d4466;">🖼️ 选择云端硬盘图片</b>' +
+                '<button type="button" class="btn-ghost" onclick="document.getElementById(\'driveImgPickerModalM\').style.display=\'none\'">✕</button>' +
+              '</div>' +
+              '<div style="display:flex;gap:6px;margin-bottom:8px;">' +
+                '<input type="text" id="dipSearchInpM" placeholder="搜索云端图片名称..." style="flex:1;padding:6px 9px;border:1px solid var(--border);border-radius:8px;font-size:13px;">' +
+                '<button type="button" class="btn-primary" style="padding:6px 11px;" onclick="searchDriveImagesM()">🔍</button>' +
+              '</div>' +
+              '<div id="dipNavBarM" style="display:none;align-items:center;justify-content:space-between;margin-bottom:8px;padding:5px 8px;background:#f6f7fd;border:1px solid var(--border);border-radius:8px;"></div>' +
+              '<div id="dipBodyM" style="max-height:330px;overflow-y:auto;-webkit-overflow-scrolling:touch;"></div>' +
+            '</div>';
+          document.body.appendChild(modal);
+        }
+        return modal;
       }
-      function uploadAndInsertImageM(file) {
-        const ed = getEditorElM();
-        if (!ed || !state.noteEditMode) return;
-        const placeholderId = 'm_img_up_' + Date.now() + '_' + Math.floor(Math.random() * 1000);
-        const placeholderHtml = '<span id="' + placeholderId + '" style="display:inline-block;padding:2px 8px;margin:4px 0;background:#ece9fc;color:#5b68c4;border-radius:6px;font-size:12px;">🖼️ 图片上传中...</span>';
+
+      function renderDipBreadcrumbM() {
+        const nav = document.getElementById('dipNavBarM');
+        if (!nav) return;
+        if (_dipStackM.length <= 1) {
+          nav.style.display = 'none';
+          return;
+        }
+        const cur = _dipStackM[_dipStackM.length - 1];
+        nav.style.display = 'flex';
+        nav.innerHTML =
+          '<button type="button" class="btn-ghost" style="padding:3px 8px;font-size:12px;" onclick="backDipFolderM()">← 上一级</button>' +
+          '<span style="font-size:12px;font-weight:700;color:#424ea3;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:200px;">📁 ' + esc(cur.name) + '</span>';
+      }
+
+      function renderDipGridM(data) {
+        const body = document.getElementById('dipBodyM');
+        if (!body) return;
+        _dipFoldersM = (data && data.folders) || [];
+        _dipImagesM = (data && data.images) || [];
+        renderDipBreadcrumbM();
+
+        if (!_dipFoldersM.length && !_dipImagesM.length) {
+          body.innerHTML = '<div class="empty-msg">该目录下暂无图片</div>';
+          return;
+        }
+
+        let html = '';
+        if (_dipFoldersM.length) {
+          html += '<div class="dip-folder-grid-m">' + _dipFoldersM.map(function(f, i) {
+            return '<div class="dip-folder-card-m" onclick="enterDipFolderM(' + i + ')">' +
+              '<span>' + (f.isPinned ? '⭐' : '📁') + '</span><span>' + esc(f.name) + '</span>' +
+            '</div>';
+          }).join('') + '</div>';
+        }
+        if (_dipImagesM.length) {
+          html += '<div class="dip-img-grid-m">' + _dipImagesM.map(function(img, i) {
+            const thumb = 'https://drive.google.com/thumbnail?id=' + encodeURIComponent(img.id) + '&sz=w400';
+            const fallback = 'https://lh3.googleusercontent.com/d/' + encodeURIComponent(img.id) + '=s400';
+            return '<div class="dip-img-card-m" onclick="pickDriveImageM(' + i + ')">' +
+              '<div class="dip-thumb-box-m"><img src="' + thumb + '" loading="lazy" onerror="this.onerror=null;this.src=\'' + fallback + '\'"></div>' +
+              '<div class="dip-img-name-m">' + esc(img.name) + '</div>' +
+            '</div>';
+          }).join('') + '</div>';
+        }
+        body.innerHTML = html;
+      }
+
+      function loadDipFolderM(folderId) {
+        const body = document.getElementById('dipBodyM');
+        if (body) body.innerHTML = '<div class="empty-msg">🖼️ 加载云端图片中...</div>';
+        google.script.run.withSuccessHandler(renderDipGridM).withFailureHandler(function() {
+          if (body) body.innerHTML = '<div class="empty-msg">加载失败，请重试</div>';
+        }).getDriveImagePickerData(folderId || '', '');
+      }
+
+      window.openDriveImagePickerM = function(ctx) {
+        if (!navigator.onLine) { alert('需联网后从云端选择图片'); return; }
+        saveCursorM(ctx);
+        const modal = ensurePickerModalM();
+        document.getElementById('dipSearchInpM').value = '';
+        _dipStackM = [{ id: '', name: '根目录' }];
+        modal.style.display = 'flex';
+        loadDipFolderM('');
+      };
+
+      window.enterDipFolderM = function(idx) {
+        const f = _dipFoldersM[idx];
+        if (!f || !f.id) return;
+        _dipStackM.push({ id: f.id, name: f.name });
+        document.getElementById('dipSearchInpM').value = '';
+        loadDipFolderM(f.id);
+      };
+
+      window.backDipFolderM = function() {
+        if (_dipStackM.length <= 1) return;
+        _dipStackM.pop();
+        const top = _dipStackM[_dipStackM.length - 1];
+        loadDipFolderM(top.id || '');
+      };
+
+      window.searchDriveImagesM = function() {
+        const kw = (document.getElementById('dipSearchInpM')?.value || '').trim();
+        if (!kw) {
+          _dipStackM = [{ id: '', name: '根目录' }];
+          loadDipFolderM('');
+          return;
+        }
+        const nav = document.getElementById('dipNavBarM');
+        if (nav) nav.style.display = 'none';
+        const body = document.getElementById('dipBodyM');
+        if (body) body.innerHTML = '<div class="empty-msg">🔍 搜索中...</div>';
+        google.script.run.withSuccessHandler(renderDipGridM).withFailureHandler(function() {
+          if (body) body.innerHTML = '<div class="empty-msg">搜索失败</div>';
+        }).getDriveImagePickerData('', kw);
+      };
+
+      window.pickDriveImageM = function(idx) {
+        const item = _dipImagesM[idx];
+        if (!item || !item.id) return;
+        const modal = document.getElementById('driveImgPickerModalM');
+        if (modal) modal.style.display = 'none';
+
+        const ed = resolveTargetEditorM(_targetCtxM);
+        if (!ed || ed.getAttribute('contenteditable') !== 'true') return;
+
+        const srcPrimary = 'https://lh3.googleusercontent.com/d/' + encodeURIComponent(item.id);
+        const srcFallback = 'https://drive.google.com/thumbnail?id=' + encodeURIComponent(item.id) + '&sz=w1600';
+        const imgHtml = '<img src="' + srcPrimary + '" class="note-inline-img" alt="' + esc(item.name) + '" onerror="this.onerror=null;this.src=\'' + srcFallback + '\'">';
+
         ed.focus();
         const sel = window.getSelection();
         if (_savedRangeM && ed.contains(_savedRangeM.commonAncestorContainer)) {
           sel.removeAllRanges();
           sel.addRange(_savedRangeM);
         }
-        document.execCommand('insertHTML', false, placeholderHtml);
-        compressImageFileM(file, function(base64) {
-          google.script.run.withSuccessHandler(function(res) {
-            const ph = document.getElementById(placeholderId);
-            if (res && res.url) {
-              const img = document.createElement('img');
-              img.src = res.url; img.className = 'note-inline-img'; img.alt = file.name || 'image';
-              img.setAttribute('onerror', "this.onerror=null;this.src='https://drive.google.com/thumbnail?id=" + res.id + "&sz=w1600'");
-              if (ph && ph.parentNode) ph.parentNode.replaceChild(img, ph); else ed.appendChild(img);
-              ed.dispatchEvent(new Event('input', { bubbles: true }));
-            } else if (ph) ph.remove();
-          }).withFailureHandler(function() {
-            const ph = document.getElementById(placeholderId);
-            if (ph) ph.remove();
-            alert('图片上传失败，请稍后重试');
-          }).uploadNoteImage(base64, file.name || ('img_' + Date.now() + '.jpg'));
-        });
-      }
-      function ensureImgBtnM() {
-        const ov = document.getElementById('mNoteOverlay'), ed = getEditorElM();
-        if (!ov || !ed || !ed.parentNode) return;
-        let wrap = document.getElementById('mnImgUploadWrap');
-        if (!wrap) {
-          wrap = document.createElement('div');
-          wrap.id = 'mnImgUploadWrap';
-          wrap.style.cssText = 'display:none;align-items:center;gap:8px;margin-bottom:6px;';
-          wrap.innerHTML = '<button type="button" class="btn-ghost" style="padding:4px 10px;font-size:12px;" id="mnInsertImgBtn">🖼️ 插图</button><input type="file" id="mnImgFileInput" accept="image/*" style="display:none;">';
-          ed.parentNode.insertBefore(wrap, ed);
-          const btn = wrap.querySelector('#mnInsertImgBtn'), inp = wrap.querySelector('#mnImgFileInput');
-          btn.addEventListener('touchstart', saveSelectionM, { passive: true });
-          btn.addEventListener('mousedown', function(e) { e.preventDefault(); saveSelectionM(); });
-          btn.addEventListener('click', function() { inp.value = ''; inp.click(); });
-          inp.addEventListener('change', function() { if (inp.files && inp.files[0]) uploadAndInsertImageM(inp.files[0]); });
-        }
-        wrap.style.display = state.noteEditMode ? 'flex' : 'none';
-      }
-      document.addEventListener('keyup', saveSelectionM);
-      document.addEventListener('touchend', saveSelectionM, { passive: true });
-      const _origOpenNote_imgM = openNoteOverlay;
-      openNoteOverlay = function() { _origOpenNote_imgM.apply(this, arguments); setTimeout(ensureImgBtnM, 30); };
-      const _origSetEdit_imgM = setNoteEditMode;
-      setNoteEditMode = function() { _origSetEdit_imgM.apply(this, arguments); setTimeout(ensureImgBtnM, 30); };
-    })();
+        document.execCommand('insertHTML', false, imgHtml);
+        ed.dispatchEvent(new Event('input', { bubbles: true }));
+      };
 
-    /* ========== 手机版：卡片底部笔记区段落插图 ========== */
-    (function setupCardInlineImagesM() {
-      if (!document.getElementById('cardImgStyleM')) {
-        const st = document.createElement('style');
-        st.id = 'cardImgStyleM';
-        st.textContent = '#mCardOverlay img.note-inline-img { max-width:100%; height:auto; border-radius:8px; margin:8px 0; display:block; box-shadow:0 2px 8px rgba(56,65,130,0.1); }';
-        document.head.appendChild(st);
-      }
-      let _cSavedRangeM = null;
-      function getCardNoteEditorM() {
-        const ov = document.getElementById('mCardOverlay');
-        if (!ov) return null;
-        const eds = Array.from(ov.querySelectorAll('[contenteditable]')).filter(function(el) { return !el.closest('#mcCardNotePickerWrap'); });
-        return eds.length ? eds[eds.length - 1] : null;
-      }
-      function saveCardSelM() {
-        const ed = getCardNoteEditorM(), sel = window.getSelection();
-        if (!ed || !sel || !sel.rangeCount) return;
-        const r = sel.getRangeAt(0);
-        if (ed.contains(r.commonAncestorContainer)) _cSavedRangeM = r.cloneRange();
-      }
-      function compressImgM(file, cb) {
-        const reader = new FileReader();
-        reader.onload = function(e) {
-          const img = new Image();
-          img.onload = function() {
-            const maxW = 1080;
-            let w = img.width, h = img.height;
-            if (w > maxW) { h = Math.round(h * (maxW / w)); w = maxW; }
-            const canvas = document.createElement('canvas');
-            canvas.width = w; canvas.height = h;
-            canvas.getContext('2d').drawImage(img, 0, 0, w, h);
-            cb(canvas.toDataURL('image/jpeg', 0.8));
-          };
-          img.onerror = function() { cb(e.target.result); };
-          img.src = e.target.result;
-        };
-        reader.readAsDataURL(file);
-      }
-      function uploadAndInsertCardImgM(file) {
-        const ed = getCardNoteEditorM();
-        if (!ed || ed.getAttribute('contenteditable') !== 'true') return;
-        const phId = 'mc_img_up_' + Date.now() + '_' + Math.floor(Math.random() * 1000);
-        const phHtml = '<span id="' + phId + '" style="display:inline-block;padding:2px 8px;margin:4px 0;background:#ece9fc;color:#5b68c4;border-radius:6px;font-size:12px;">🖼️ 图片上传中...</span>';
-        ed.focus();
-        const sel = window.getSelection();
-        if (_cSavedRangeM && ed.contains(_cSavedRangeM.commonAncestorContainer)) {
-          sel.removeAllRanges();
-          sel.addRange(_cSavedRangeM);
+      function ensureImgBtnsM() {
+        const noteArt = document.getElementById('mnArticle');
+        if (noteArt && noteArt.parentNode) {
+          let w1 = document.getElementById('mnImgUploadWrap');
+          if (!w1) {
+            w1 = document.createElement('div');
+            w1.id = 'mnImgUploadWrap';
+            w1.className = 'edit-only';
+            w1.style.cssText = 'display:flex;align-items:center;gap:8px;margin-bottom:6px;';
+            w1.innerHTML = '<button type="button" class="btn-ghost" style="padding:4px 10px;font-size:12px;" ontouchstart="saveCursorM(\'note\')" onmousedown="event.preventDefault();saveCursorM(\'note\')" onclick="openDriveImagePickerM(\'note\')">🖼️ 云端插图</button>';
+            noteArt.parentNode.insertBefore(w1, noteArt);
+          }
+          w1.style.display = state.noteEditMode ? 'flex' : 'none';
         }
-        document.execCommand('insertHTML', false, phHtml);
-        compressImgM(file, function(base64) {
-          google.script.run.withSuccessHandler(function(res) {
-            const ph = document.getElementById(phId);
-            if (res && res.url) {
-              const img = document.createElement('img');
-              img.src = res.url; img.className = 'note-inline-img'; img.alt = file.name || 'image';
-              img.setAttribute('onerror', "this.onerror=null;this.src='https://drive.google.com/thumbnail?id=" + res.id + "&sz=w1600'");
-              if (ph && ph.parentNode) ph.parentNode.replaceChild(img, ph); else ed.appendChild(img);
-              ed.dispatchEvent(new Event('input', { bubbles: true }));
-            } else if (ph) ph.remove();
-          }).withFailureHandler(function() {
-            const ph = document.getElementById(phId);
-            if (ph) ph.remove();
-            alert('图片上传失败，请稍后重试');
-          }).uploadNoteImage(base64, file.name || ('card_img_' + Date.now() + '.jpg'));
-        });
-      }
-      function ensureCardImgBtnM() {
-        const ed = getCardNoteEditorM();
-        if (!ed || !ed.parentNode) return;
-        let wrap = document.getElementById('mcImgUploadWrap');
-        if (!wrap) {
-          wrap = document.createElement('div');
-          wrap.id = 'mcImgUploadWrap';
-          wrap.className = 'edit-only';
-          wrap.style.cssText = 'display:flex;align-items:center;gap:8px;margin:4px 0 6px;';
-          wrap.innerHTML = '<button type="button" class="btn-ghost" style="padding:3px 9px;font-size:12px;" id="mcInsertImgBtn">🖼️ 插图</button><input type="file" id="mcImgFileInput" accept="image/*" style="display:none;">';
-          ed.parentNode.insertBefore(wrap, ed);
-          const btn = wrap.querySelector('#mcInsertImgBtn'), inp = wrap.querySelector('#mcImgFileInput');
-          btn.addEventListener('touchstart', saveCardSelM, { passive: true });
-          btn.addEventListener('mousedown', function(e) { e.preventDefault(); saveCardSelM(); });
-          btn.addEventListener('click', function() { inp.value = ''; inp.click(); });
-          inp.addEventListener('change', function() { if (inp.files && inp.files[0]) uploadAndInsertCardImgM(inp.files[0]); });
+
+        const cardArt = document.getElementById('mcArticle');
+        if (cardArt && cardArt.parentNode) {
+          let w2 = document.getElementById('mcImgUploadWrap');
+          if (!w2) {
+            w2 = document.createElement('div');
+            w2.id = 'mcImgUploadWrap';
+            w2.className = 'edit-only';
+            w2.style.cssText = 'display:flex;align-items:center;gap:8px;margin:4px 0 6px;';
+            w2.innerHTML = '<button type="button" class="btn-ghost" style="padding:3px 9px;font-size:12px;" ontouchstart="saveCursorM(\'card\')" onmousedown="event.preventDefault();saveCursorM(\'card\')" onclick="openDriveImagePickerM(\'card\')">🖼️ 云端插图</button>';
+            cardArt.parentNode.insertBefore(w2, cardArt);
+          }
+          w2.style.display = state.cardEditMode ? 'flex' : 'none';
         }
-        wrap.style.display = (ed.getAttribute('contenteditable') === 'true') ? 'flex' : 'none';
       }
-      document.addEventListener('keyup', saveCardSelM);
-      document.addEventListener('touchend', function() { saveCardSelM(); setTimeout(ensureCardImgBtnM, 60); }, { passive: true });
-      document.addEventListener('click', function() { setTimeout(ensureCardImgBtnM, 60); });
-      const _origOpenCard_imgM = openCardOverlay;
-      openCardOverlay = function() { _origOpenCard_imgM.apply(this, arguments); setTimeout(ensureCardImgBtnM, 60); };
+
+      const _origOpenNote_dipM = openNoteOverlay;
+      openNoteOverlay = function() { _origOpenNote_dipM.apply(this, arguments); setTimeout(ensureImgBtnsM, 30); };
+      const _origSetNoteEdit_dipM = setNoteEditMode;
+      setNoteEditMode = function() { _origSetNoteEdit_dipM.apply(this, arguments); setTimeout(ensureImgBtnsM, 30); };
+      const _origOpenCard_dipM = openCardOverlay;
+      openCardOverlay = function() { _origOpenCard_dipM.apply(this, arguments); setTimeout(ensureImgBtnsM, 30); };
+      const _origSetCardEdit_dipM = setCardEditMode;
+      setCardEditMode = function() { _origSetCardEdit_dipM.apply(this, arguments); setTimeout(ensureImgBtnsM, 30); };
+      setTimeout(ensureImgBtnsM, 400);
     })();
 
     /* ========== 手机版：月历日期背景色 ========== */
