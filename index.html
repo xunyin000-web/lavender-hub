@@ -2029,10 +2029,22 @@
       state.editingChecklist.splice(to, 0, moved);
       renderCkList();
     }
-   /* ========== 手机版：实时本地暂存 + 离开/切后台立即同步 + 草稿恢复 ========== */
+   /* ========== 手机版：来电级实时本地暂存 + 切后台立即同步 + 断线草稿与现场恢复 ========== */
     let _mCloudTimer = null, _mAutoSaving = false, _mManualLock = false;
     const DRAFT_NOTE_KEY = 'lavender_draft_note_v1';
     const DRAFT_CARD_KEY = 'lavender_draft_card_v1';
+    const ACTIVE_SESSION_KEY = 'lavender_active_session_v1';
+
+    function flushCacheNow() {
+      clearTimeout(cacheTimer);
+      try {
+        localStorage.setItem(CACHE_KEY, JSON.stringify({
+          cards: state.cards, quickLinks: state.quickLinks, notes: state.notes, books: state.books,
+          calendar: state.calendar, writableCalendars: state.writableCalendars, tasks: state.tasks,
+          recentFiles: state.recentFiles, rootFolders: state.rootFolders, dbUrl: state.dbUrl
+        }));
+      } catch (e) {}
+    }
 
     function saveLocalDraft(kind, dataObj) {
       try {
@@ -2043,6 +2055,30 @@
 
     function clearLocalDraft(kind) {
       try { localStorage.removeItem(kind === 'note' ? DRAFT_NOTE_KEY : DRAFT_CARD_KEY); } catch (e) {}
+    }
+
+    function saveActiveEditSession() {
+      try {
+        const noteOv = document.getElementById('mNoteOverlay');
+        const cardOv = document.getElementById('mCardOverlay');
+        const session = {
+          ts: Date.now(),
+          noteOpen: !!(noteOv && noteOv.classList.contains('show') && noteOv.style.display !== 'none'),
+          noteId: document.getElementById('mnId')?.value || '',
+          noteCardId: document.getElementById('mnCardId')?.value || '',
+          noteParentId: document.getElementById('mnParentNoteId')?.value || '',
+          noteEdit: !!state.noteEditMode,
+          cardOpen: !!(cardOv && cardOv.classList.contains('show') && cardOv.style.display !== 'none'),
+          cardId: document.getElementById('mcId')?.value || '',
+          cardParentId: document.getElementById('mcParentId')?.value || '',
+          cardEdit: !!state.cardEditMode
+        };
+        if (session.noteOpen || session.cardOpen) {
+          localStorage.setItem(ACTIVE_SESSION_KEY, JSON.stringify(session));
+        } else {
+          localStorage.removeItem(ACTIVE_SESSION_KEY);
+        }
+      } catch (e) {}
     }
 
     function buildNotePayloadFromUI() {
@@ -2115,25 +2151,38 @@
       };
     }
 
+    // 每次输入立刻同步写入本地缓存与草稿（来电话瞬间断网或杀后台也不会丢）
     function snapshotCurrentDraftNow() {
       const noteOv = document.getElementById('mNoteOverlay');
       if (noteOv && noteOv.classList.contains('show') && state.noteEditMode) {
         const d = buildNotePayloadFromUI();
-        if (d) saveLocalDraft('note', d);
+        if (d) {
+          const localNote = Object.assign({ updatedAt: '刚刚' }, d.payload);
+          const idx = state.notes.findIndex(function(x) { return String(x.id).trim() === d.id; });
+          if (idx >= 0) state.notes[idx] = localNote; else state.notes.unshift(localNote);
+          saveLocalDraft('note', d);
+          flushCacheNow();
+        }
       }
       const cardOv = document.getElementById('mCardOverlay');
       if (cardOv && cardOv.classList.contains('show') && state.cardEditMode) {
         const d = buildCardPayloadFromUI();
-        if (d) saveLocalDraft('card', d);
+        if (d) {
+          upsertLocalCard(Object.assign({ progress: d.pct, updatedAt: '刚刚' }, d.payload));
+          saveLocalDraft('card', d);
+          flushCacheNow();
+        }
       }
+      saveActiveEditSession();
     }
 
-    function flashSaveBtn(btnId) {
+    function flashSaveBtn(btnId, label) {
       const btn = document.getElementById(btnId);
       if (!btn) return;
-      const orig = btn.textContent;
-      btn.textContent = '✓ 已存';
-      setTimeout(function() { if (btn.textContent === '✓ 已存') btn.textContent = orig || '💾'; }, 1200);
+      btn.textContent = label || '✓ 已存';
+      setTimeout(function() {
+        if (btn.textContent === '✓ 已存' || btn.textContent === '⏳') btn.textContent = '💾';
+      }, 1200);
     }
 
     function silentAutoSaveMobile(forceFlush) {
@@ -2142,36 +2191,37 @@
       const cardOpen = document.getElementById('mCardOverlay').classList.contains('show') && state.cardEditMode;
       if (noteOpen) {
         const d = buildNotePayloadFromUI(); if (!d) return;
-        const localNote = Object.assign({ updatedAt: '刚刚' }, d.payload);
-        const idx = state.notes.findIndex(function(x) { return String(x.id).trim() === d.id; });
-        if (idx >= 0) state.notes[idx] = localNote; else state.notes.unshift(localNote);
-        saveCache();
-        clearLocalDraft('note');
-        if (!navigator.onLine) { queueOfflineOp({ type: 'saveNote', payload: d.payload }); flashSaveBtn('mnSaveBtn'); return; }
+        snapshotCurrentDraftNow();
+        if (!navigator.onLine) { queueOfflineOp({ type: 'saveNote', payload: d.payload }); flashSaveBtn('mnSaveBtn', '✓ 已存'); return; }
         if (_mAutoSaving && !forceFlush) return;
         _mAutoSaving = true;
+        const btn = document.getElementById('mnSaveBtn');
+        if (btn && btn.textContent === '💾') btn.textContent = '⏳';
         google.script.run.withSuccessHandler(function(saved) {
           _mAutoSaving = false;
+          // 只有云端确认保存成功后才清除本地草稿
+          clearLocalDraft('note');
           const i = state.notes.findIndex(function(x) { return String(x.id).trim() === d.id || String(x.id).trim() === String(saved.id).trim(); });
           if (i >= 0) state.notes[i] = saved;
-          renderNotes(); if (d.cid) renderCardChildNotes(d.cid); saveCache(); flashSaveBtn('mnSaveBtn');
+          renderNotes(); if (d.cid) renderCardChildNotes(d.cid); flushCacheNow(); flashSaveBtn('mnSaveBtn', '✓ 已存');
         }).withFailureHandler(function() {
           _mAutoSaving = false;
           queueOfflineOp({ type: 'saveNote', payload: d.payload });
         }).saveNote(d.payload);
       } else if (cardOpen) {
         const d = buildCardPayloadFromUI(); if (!d) return;
-        upsertLocalCard(Object.assign({ progress: d.pct, updatedAt: '刚刚' }, d.payload));
+        snapshotCurrentDraftNow();
         renderBoard();
-        saveCache();
-        clearLocalDraft('card');
-        if (!navigator.onLine) { queueOfflineOp({ type: 'saveCard', payload: d.payload }); flashSaveBtn('mcSaveBtn'); return; }
+        if (!navigator.onLine) { queueOfflineOp({ type: 'saveCard', payload: d.payload }); flashSaveBtn('mcSaveBtn', '✓ 已存'); return; }
         if (_mAutoSaving && !forceFlush) return;
         _mAutoSaving = true;
+        const btn = document.getElementById('mcSaveBtn');
+        if (btn && btn.textContent === '💾') btn.textContent = '⏳';
         google.script.run.withSuccessHandler(function(saved) {
           _mAutoSaving = false;
+          clearLocalDraft('card');
           if (saved && saved.id) upsertLocalCard(saved);
-          renderBoard(); saveCache(); flashSaveBtn('mcSaveBtn');
+          renderBoard(); flushCacheNow(); flashSaveBtn('mcSaveBtn', '✓ 已存');
         }).withFailureHandler(function() {
           _mAutoSaving = false;
           queueOfflineOp({ type: 'saveCard', payload: d.payload });
@@ -2181,10 +2231,10 @@
 
     function scheduleMobileAutoSave(e) {
       const tid = e && e.target ? e.target.id : '';
-      if (tid === 'mcNewSub' || tid === 'mcNewCk' || tid === 'mcCardNoteSearchInp' || tid === 'mnLinkSearchInp' || tid === 'dipSearchInpM') return;
+      if (tid === 'mcNewSub' || tid === 'mcNewCk' || tid === 'mcCardNoteSearchInp' || tid === 'mnLinkSearchInp' || tid === 'dipSearchInpM' || tid === 'mFloatMemoSearch') return;
       snapshotCurrentDraftNow();
       clearTimeout(_mCloudTimer);
-      _mCloudTimer = setTimeout(function() { silentAutoSaveMobile(false); }, 1200);
+      _mCloudTimer = setTimeout(function() { silentAutoSaveMobile(false); }, 650);
     }
 
     ['mNoteOverlay', 'mCardOverlay'].forEach(function(id) {
@@ -2193,48 +2243,65 @@
         el.addEventListener('input', scheduleMobileAutoSave);
         el.addEventListener('change', scheduleMobileAutoSave);
         el.addEventListener('keyup', scheduleMobileAutoSave);
+        el.addEventListener('compositionend', scheduleMobileAutoSave);
       }
     });
 
-    // 切后台、锁屏、关闭页面时立刻落盘暂存并触发同步
-    document.addEventListener('visibilitychange', function() {
-      if (document.visibilityState === 'hidden') {
-        clearTimeout(_mCloudTimer);
-        snapshotCurrentDraftNow();
-        silentAutoSaveMobile(true);
-      }
-    });
-    window.addEventListener('pagehide', function() {
+    // 来电话、锁屏、切出应用、失去焦点时立刻本地落盘并同步云端
+    function emergencyFlushOnLeave() {
       clearTimeout(_mCloudTimer);
       snapshotCurrentDraftNow();
       silentAutoSaveMobile(true);
+    }
+    document.addEventListener('visibilitychange', function() {
+      if (document.visibilityState === 'hidden') emergencyFlushOnLeave();
     });
+    window.addEventListener('pagehide', emergencyFlushOnLeave);
+    window.addEventListener('blur', emergencyFlushOnLeave);
 
-    // 恢复上次未正常退出时暂存的草稿
-    (function recoverPendingMobileDrafts() {
+    // 若通话期间页面曾被手机系统杀掉，重新进入时自动恢复未传完的草稿并回到刚才编辑的页面
+    (function recoverPendingMobileDraftsAndSession() {
+      let restoredNoteId = '', restoredCardId = '';
       try {
         const ndRaw = localStorage.getItem(DRAFT_NOTE_KEY);
         if (ndRaw) {
           const nd = JSON.parse(ndRaw);
           if (nd && nd.payload && nd.id) {
-            const idx = state.notes.findIndex(function(x) { return String(x.id).trim() === String(nd.id).trim(); });
+            restoredNoteId = String(nd.id).trim();
+            const idx = state.notes.findIndex(function(x) { return String(x.id).trim() === restoredNoteId; });
             if (idx >= 0) state.notes[idx] = Object.assign({}, state.notes[idx], nd.payload);
             else state.notes.unshift(Object.assign({ updatedAt: '草稿恢复' }, nd.payload));
             queueOfflineOp({ type: 'saveNote', payload: nd.payload });
             clearLocalDraft('note');
             renderNotes();
-            saveCache();
+            flushCacheNow();
           }
         }
         const cdRaw = localStorage.getItem(DRAFT_CARD_KEY);
         if (cdRaw) {
           const cd = JSON.parse(cdRaw);
           if (cd && cd.payload && cd.id) {
+            restoredCardId = String(cd.id).trim();
             upsertLocalCard(Object.assign({ progress: cd.pct || 0, updatedAt: '草稿恢复' }, cd.payload));
             queueOfflineOp({ type: 'saveCard', payload: cd.payload });
             clearLocalDraft('card');
             renderBoard();
-            saveCache();
+            flushCacheNow();
+          }
+        }
+        const sesRaw = localStorage.getItem(ACTIVE_SESSION_KEY);
+        if (sesRaw) {
+          const ses = JSON.parse(sesRaw);
+          // 仅在 6 小时内中断的编辑现场自动恢复打开
+          if (ses && ses.ts && (Date.now() - ses.ts < 6 * 3600 * 1000)) {
+            setTimeout(function() {
+              if (ses.cardOpen && (ses.cardId || restoredCardId)) {
+                openCardOverlay(ses.cardId || restoredCardId, ses.cardParentId || '', !!ses.cardEdit);
+              }
+              if (ses.noteOpen && (ses.noteId || restoredNoteId)) {
+                openNoteOverlay(ses.noteId || restoredNoteId, !!ses.noteEdit, ses.noteCardId || '', ses.noteParentId || '');
+              }
+            }, 350);
           }
         }
       } catch (e) {}
@@ -2248,19 +2315,21 @@
         silentAutoSaveMobile(true);
       }
       _origCloseOverlay_as(id);
+      saveActiveEditSession();
     };
 
     const _origSubmitNote_as = submitNote;
-    submitNote = function() { clearTimeout(_mCloudTimer); clearLocalDraft('note'); _origSubmitNote_as(); };
+    submitNote = function() { clearTimeout(_mCloudTimer); _origSubmitNote_as(); clearLocalDraft('note'); saveActiveEditSession(); };
 
     const _origSubmitCard_as = submitCard;
     submitCard = function() {
       clearTimeout(_mCloudTimer);
-      clearLocalDraft('card');
       if (_mManualLock) return;
       _mManualLock = true;
       setTimeout(function() { _mManualLock = false; }, 800);
       _origSubmitCard_as();
+      clearLocalDraft('card');
+      saveActiveEditSession();
     };
 
     /* ========== 手机版快捷跳转：Calendar / Tasks / Drive ========== */
@@ -4661,6 +4730,346 @@
         setTimeout(renderOfflineBookBtns, 40);
       };
       setTimeout(renderOfflineBookBtns, 800);
+    })();
+    /* ========== 手机版：底部按钮常驻 + 跨标签页停留位置 + 悬浮对照便签 + 防意外刷新 ========== */
+    (function setupPersistentMobileWorkspace() {
+      if (!document.getElementById('mPersistentWsStyle')) {
+        const st = document.createElement('style');
+        st.id = 'mPersistentWsStyle';
+        st.textContent =
+          ':root { --m-nav-h: 56px; }' +
+          '#mCardOverlay, #mNoteOverlay, #mPreviewOverlay, #offlinePdfViewerOverlay, #mEventOverlay, #mTaskOverlay, #mLinkPickerOverlay {' +
+          '  bottom: var(--m-nav-h, 56px) !important;' +
+          '  height: auto !important;' +
+          '  max-height: calc(100dvh - var(--m-nav-h, 56px)) !important;' +
+          '}' +
+          '.m-resume-note-bar { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:8px 12px; margin-bottom:8px; background:linear-gradient(90deg, #edeafa, #f4eefc); border:1px solid #bfc7f0; border-radius:10px; font-size:12.5px; font-weight:700; color:#363e75; cursor:pointer; }' +
+          '.m-float-memo { position:fixed; left:10px; right:10px; top:52px; max-height:42dvh; z-index:90000; background:#fff; border:1.5px solid #8c98d6; border-radius:14px; box-shadow:0 8px 26px rgba(46,54,116,0.24); display:none; flex-direction:column; overflow:hidden; }' +
+          '.m-float-memo.show { display:flex; }' +
+          '.m-float-memo.minimized { max-height:38px !important; }' +
+          '.m-float-memo-head { display:flex; align-items:center; justify-content:space-between; gap:6px; padding:7px 10px; background:#edeafa; border-bottom:1px solid #dfe3f4; font-size:12.5px; font-weight:700; color:#363e75; flex-shrink:0; }' +
+          '.m-float-memo-body { flex:1; overflow-y:auto; padding:8px 10px; font-size:13px; line-height:1.7; -webkit-overflow-scrolling:touch; }';
+        document.head.appendChild(st);
+      }
+
+      // 1. 锁定底部导航栏高度与最高层级，确保打开任何东西都不消失
+      function lockBottomNavBar() {
+        const candidates = Array.from(document.querySelectorAll('nav, .bottom-nav, .m-nav, .tab-bar, [class*="bottom-nav"], [class*="tabbar"]'));
+        let nav = candidates.find(function(el) { return el.querySelectorAll('button, a, [onclick]').length >= 3; });
+        if (!nav) {
+          nav = Array.from(document.querySelectorAll('div')).find(function(el) {
+            const cs = getComputedStyle(el);
+            return cs.position === 'fixed' && parseInt(cs.bottom, 10) === 0 && el.offsetHeight >= 40 && el.offsetHeight <= 80 && el.querySelectorAll('button, [onclick]').length >= 3;
+          });
+        }
+        if (!nav) return null;
+        nav.style.setProperty('z-index', '95000', 'important');
+        nav.style.setProperty('position', 'fixed', 'important');
+        nav.style.setProperty('bottom', '0', 'important');
+        nav.style.setProperty('left', '0', 'important');
+        nav.style.setProperty('right', '0', 'important');
+        const h = nav.offsetHeight;
+        if (h >= 40 && h <= 85) {
+          document.documentElement.style.setProperty('--m-nav-h', h + 'px');
+        }
+        return nav;
+      }
+
+      const _navEl = lockBottomNavBar();
+      setTimeout(lockBottomNavBar, 400);
+      window.addEventListener('resize', lockBottomNavBar);
+
+      // 2. 记录各底部标签页的打开状态与滚动位置（看书记笔记 / 写笔记看便签）
+      let _curTabIdx = 0;
+      const _tabScrollPos = {};
+      const _tabSavedNote = {};
+      const _tabSavedCard = {};
+      const OVERLAY_IDS = ['offlinePdfViewerOverlay', 'mPreviewOverlay', 'mCardOverlay', 'mNoteOverlay', 'mEventOverlay', 'mTaskOverlay'];
+
+      function isOverlayShown(el) {
+        if (!el) return false;
+        if (el.id === 'offlinePdfViewerOverlay') return el.style.display === 'flex' || el.style.display === 'block';
+        return el.classList.contains('show') && el.style.display !== 'none';
+      }
+
+      function hideOverlayPreserve(el) {
+        if (!el) return;
+        el.style.display = 'none';
+      }
+
+      function showOverlayRestore(el) {
+        if (!el) return;
+        if (el.id === 'offlinePdfViewerOverlay') {
+          el.style.display = 'flex';
+        } else {
+          el.classList.add('show');
+          el.style.display = 'flex';
+        }
+      }
+
+      function getScrollableInTab(tabIdx) {
+        if (tabIdx === 0) return document.getElementById('mBoardBody');
+        if (tabIdx === 3) return document.getElementById('mNoteList')?.parentElement || document.getElementById('mNoteList');
+        return null;
+      }
+
+      function captureNoteStateForTab(tabIdx) {
+        const ov = document.getElementById('mNoteOverlay');
+        if (!ov || !isOverlayShown(ov)) {
+          delete _tabSavedNote[tabIdx];
+          return;
+        }
+        const edScroll = (editorMode.note === 'article') ? document.getElementById('mnArticle')?.scrollTop : document.getElementById('mnOutliner')?.scrollTop;
+        _tabSavedNote[tabIdx] = {
+          noteId: document.getElementById('mnId')?.value || '',
+          cardId: document.getElementById('mnCardId')?.value || '',
+          parentNoteId: document.getElementById('mnParentNoteId')?.value || '',
+          editMode: !!state.noteEditMode,
+          scrollTop: edScroll || 0
+        };
+      }
+
+      function captureCardStateForTab(tabIdx) {
+        const ov = document.getElementById('mCardOverlay');
+        if (!ov || !isOverlayShown(ov)) {
+          delete _tabSavedCard[tabIdx];
+          return;
+        }
+        const body = ov.querySelector('.m-ov-body, .ce-body') || ov;
+        _tabSavedCard[tabIdx] = {
+          cardId: document.getElementById('mcId')?.value || '',
+          parentId: document.getElementById('mcParentId')?.value || '',
+          editMode: !!state.cardEditMode,
+          scrollTop: body.scrollTop || 0
+        };
+      }
+
+      // 拦截所有弹窗打开，标记所属标签页
+      ['openNoteOverlay', 'openCardOverlay', 'openPreview', 'openEventOverlay', 'openTaskOverlay'].forEach(function(fnName) {
+        if (typeof window[fnName] === 'function') {
+          const orig = window[fnName];
+          window[fnName] = function() {
+            const res = orig.apply(this, arguments);
+            const map = { openNoteOverlay: 'mNoteOverlay', openCardOverlay: 'mCardOverlay', openPreview: 'mPreviewOverlay', openEventOverlay: 'mEventOverlay', openTaskOverlay: 'mTaskOverlay' };
+            const ov = document.getElementById(map[fnName]);
+            if (ov) {
+              ov.dataset.ownerTab = String(_curTabIdx);
+              ov.style.display = 'flex';
+            }
+            if (typeof saveActiveEditSession === 'function') saveActiveEditSession();
+            return res;
+          };
+        }
+      });
+
+      // 拦截 closeOverlay / closePreview，关闭时清除停留状态
+      const _origCloseOv_ws = closeOverlay;
+      closeOverlay = function(id) {
+        const el = document.getElementById(id);
+        if (el) {
+          delete el.dataset.ownerTab;
+          el.style.display = '';
+        }
+        if (id === 'mNoteOverlay') delete _tabSavedNote[_curTabIdx];
+        if (id === 'mCardOverlay') delete _tabSavedCard[_curTabIdx];
+        _origCloseOv_ws(id);
+      };
+
+      const _origClosePrev_ws = closePreview;
+      closePreview = function() {
+        const el = document.getElementById('mPreviewOverlay');
+        if (el) { delete el.dataset.ownerTab; el.style.display = ''; }
+        _origClosePrev_ws();
+      };
+
+      function renderResumeNoteBanner() {
+        const old = document.getElementById('mResumeNoteBanner');
+        if (old) old.remove();
+        const saved = _tabSavedNote[_curTabIdx];
+        const ov = document.getElementById('mNoteOverlay');
+        if (!saved || isOverlayShown(ov)) return;
+        const listBox = document.getElementById('mNoteList');
+        if (!listBox || !listBox.parentNode) return;
+        const n = (state.notes || []).find(function(x) { return String(x.id).trim() === String(saved.noteId).trim(); });
+        const title = (n && n.title) ? n.title : '未命名笔记';
+        const bar = document.createElement('div');
+        bar.id = 'mResumeNoteBanner';
+        bar.className = 'm-resume-note-bar';
+        bar.innerHTML = '<span>📝 返回继续编辑：《' + esc(title) + '》</span><span>打开 ›</span>';
+        bar.onclick = function() {
+          bar.remove();
+          openNoteOverlay(saved.noteId, saved.editMode, saved.cardId, saved.parentNoteId);
+          setTimeout(function() {
+            const ed = (editorMode.note === 'article') ? document.getElementById('mnArticle') : document.getElementById('mnOutliner');
+            if (ed) ed.scrollTop = saved.scrollTop || 0;
+          }, 40);
+        };
+        listBox.parentNode.insertBefore(bar, listBox);
+      }
+
+      if (_navEl) {
+        const tabBtns = Array.from(_navEl.querySelectorAll('button, a, [onclick]'));
+        tabBtns.forEach(function(btn, idx) {
+          btn.addEventListener('click', function() {
+            // 若点击当前已激活的「便签」按钮且正在编辑笔记，则切换「查看便签列表 / 返回笔记」
+            if (idx === _curTabIdx) {
+              const noteOv = document.getElementById('mNoteOverlay');
+              if (noteOv && isOverlayShown(noteOv)) {
+                snapshotCurrentDraftNow();
+                captureNoteStateForTab(_curTabIdx);
+                hideOverlayPreserve(noteOv);
+                renderResumeNoteBanner();
+              } else if (_tabSavedNote[_curTabIdx]) {
+                const bar = document.getElementById('mResumeNoteBanner');
+                if (bar) bar.click();
+              }
+              return;
+            }
+
+            // 1. 保存当前标签页的编辑现场与滚动位置
+            snapshotCurrentDraftNow();
+            captureNoteStateForTab(_curTabIdx);
+            captureCardStateForTab(_curTabIdx);
+            const curSc = getScrollableInTab(_curTabIdx);
+            if (curSc) _tabScrollPos[_curTabIdx] = curSc.scrollTop;
+
+            const pdfOv = document.getElementById('offlinePdfViewerOverlay');
+            const pdfScroller = document.getElementById('opvScroller');
+            if (pdfOv && isOverlayShown(pdfOv)) {
+              if (!pdfOv.dataset.ownerTab) pdfOv.dataset.ownerTab = String(_curTabIdx);
+              if (pdfScroller) pdfOv.dataset.savedScroll = String(pdfScroller.scrollTop || 0);
+            }
+
+            // 2. 暂停当前标签页的弹窗（保留 DOM、滚动位置与已加载的 PDF 页面）
+            OVERLAY_IDS.forEach(function(oid) {
+              const el = document.getElementById(oid);
+              if (el && isOverlayShown(el)) {
+                if (!el.dataset.ownerTab) el.dataset.ownerTab = String(_curTabIdx);
+                hideOverlayPreserve(el);
+              }
+            });
+
+            _curTabIdx = idx;
+
+            // 3. 恢复目标标签页的滚动位置与之前停留的弹窗
+            setTimeout(function() {
+              const nextSc = getScrollableInTab(_curTabIdx);
+              if (nextSc && _tabScrollPos[_curTabIdx] !== undefined) nextSc.scrollTop = _tabScrollPos[_curTabIdx];
+
+              OVERLAY_IDS.forEach(function(oid) {
+                const el = document.getElementById(oid);
+                if (el && el.dataset.ownerTab === String(_curTabIdx)) {
+                  if (oid === 'mNoteOverlay' && _tabSavedNote[_curTabIdx]) {
+                    const s = _tabSavedNote[_curTabIdx];
+                    openNoteOverlay(s.noteId, s.editMode, s.cardId, s.parentNoteId);
+                    setTimeout(function() {
+                      const ed = (editorMode.note === 'article') ? document.getElementById('mnArticle') : document.getElementById('mnOutliner');
+                      if (ed) ed.scrollTop = s.scrollTop || 0;
+                    }, 30);
+                  } else if (oid === 'mCardOverlay' && _tabSavedCard[_curTabIdx]) {
+                    const c = _tabSavedCard[_curTabIdx];
+                    openCardOverlay(c.cardId, c.parentId, c.editMode);
+                  } else {
+                    showOverlayRestore(el);
+                    if (oid === 'offlinePdfViewerOverlay' && pdfScroller && el.dataset.savedScroll) {
+                      pdfScroller.scrollTop = Number(el.dataset.savedScroll) || 0;
+                    }
+                  }
+                }
+              });
+              renderResumeNoteBanner();
+            }, 20);
+          }, true);
+        });
+      }
+
+      // 3. 笔记编辑器内「✧ 对照」悬浮便签窗（写笔记时同时对照看便签）
+      window.openFloatMemoPeekM = function() {
+        let box = document.getElementById('mFloatMemoPeek');
+        if (!box) {
+          box = document.createElement('div');
+          box.id = 'mFloatMemoPeek';
+          box.className = 'm-float-memo';
+          box.innerHTML =
+            '<div class="m-float-memo-head">' +
+              '<span>✧ 便签对照</span>' +
+              '<div style="display:flex;gap:5px;">' +
+                '<button type="button" class="btn-ghost" style="padding:1px 7px;font-size:11px;" onclick="document.getElementById(\'mFloatMemoPeek\').classList.toggle(\'minimized\')">—</button>' +
+                '<button type="button" class="btn-ghost" style="padding:1px 7px;font-size:11px;" onclick="document.getElementById(\'mFloatMemoPeek\').classList.remove(\'show\')">✕</button>' +
+              '</div>' +
+            '</div>' +
+            '<div style="padding:6px 8px;border-bottom:1px solid #eceef8;background:#fafbff;flex-shrink:0;">' +
+              '<input type="text" id="mFloatMemoSearch" placeholder="搜便签标题..." style="width:100%;padding:4px 8px;font-size:12px;border:1px solid var(--border);border-radius:6px;" oninput="renderFloatMemoListM()">' +
+            '</div>' +
+            '<div id="mFloatMemoBody" class="m-float-memo-body"></div>';
+          document.body.appendChild(box);
+        }
+        box.classList.remove('minimized');
+        box.classList.add('show');
+        renderFloatMemoListM();
+      };
+
+      window.renderFloatMemoListM = function() {
+        const body = document.getElementById('mFloatMemoBody');
+        if (!body) return;
+        const kw = (document.getElementById('mFloatMemoSearch')?.value || '').trim().toLowerCase();
+        const curId = document.getElementById('mnId')?.value || '';
+        const list = (state.notes || []).filter(function(n) {
+          if (!n || n.archived || n.id === curId) return false;
+          if (n.tag && n.tag.indexOf('__SYS_') === 0) return false;
+          return !kw || (n.title || '').toLowerCase().includes(kw);
+        });
+        body.innerHTML = list.length ? list.slice(0, 25).map(function(n) {
+          return '<div style="padding:6px 8px;margin-bottom:5px;border-radius:8px;border:1px solid #dfe3f4;background:' + esc(n.color || '#fcfcff') + ';" onclick="showFloatMemoDetailM(\'' + esc(n.id) + '\')">' +
+            '<div style="font-weight:700;color:#363e75;font-size:12.5px;">' + esc(n.title || '无标题') + '</div>' +
+          '</div>';
+        }).join('') : '<div class="empty-msg">无匹配便签</div>';
+      };
+
+      window.showFloatMemoDetailM = function(nid) {
+        const body = document.getElementById('mFloatMemoBody');
+        const n = (state.notes || []).find(function(x) { return x.id === nid; });
+        if (!body || !n) return;
+        let html = String(n.content || '');
+        if (html.indexOf('WF_ART:') === 0) html = html.slice(7);
+        else if (html.indexOf('WF_NUM:') === 0) { try { html = treeToHtml(JSON.parse(html.slice(7)), 0, true); } catch (e) {} }
+        else if (html.indexOf('WF_JSON:') === 0) { try { html = treeToHtml(JSON.parse(html.slice(8)), 0, false); } catch (e) {} }
+        body.innerHTML =
+          '<div style="margin-bottom:6px;"><button type="button" class="btn-ghost" style="padding:2px 8px;font-size:11.5px;" onclick="renderFloatMemoListM()">← 返回列表</button></div>' +
+          '<div style="font-weight:700;font-size:13.5px;color:#363e75;margin-bottom:6px;">' + esc(n.title || '无标题') + '</div>' +
+          '<div style="font-size:13px;line-height:1.75;color:#23263d;">' + html + '</div>';
+      };
+
+      (function injectFloatMemoBtnM() {
+        const saveBtn = document.getElementById('mnSaveBtn');
+        if (saveBtn && saveBtn.parentNode && !document.getElementById('mnPeekMemoBtn')) {
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.id = 'mnPeekMemoBtn';
+          b.className = 'btn-ghost';
+          b.style.cssText = 'padding:3px 7px;font-size:12px;';
+          b.title = '悬浮对照看便签';
+          b.textContent = '✧';
+          b.onclick = window.openFloatMemoPeekM;
+          saveBtn.parentNode.insertBefore(b, saveBtn);
+        }
+      })();
+
+      // 4. 阻止页面在后台切回或 SW 更新时自动整页刷新（直到用户主动退出或手动点刷新）
+      if (navigator.serviceWorker) {
+        navigator.serviceWorker.addEventListener('controllerchange', function(e) {
+          e.stopImmediatePropagation();
+        }, true);
+      }
+
+      if (typeof window.loadAll === 'function') {
+        const _origLoadAll_guard = window.loadAll;
+        window.loadAll = function(silent) {
+          // 如果用户正在编辑笔记或卡片，禁止静默同步覆盖当前编辑画面
+          if (silent && (state.noteEditMode || state.cardEditMode)) return;
+          return _origLoadAll_guard.apply(this, arguments);
+        };
+      }
     })();
   </script>
 </body>
