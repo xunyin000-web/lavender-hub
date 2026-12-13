@@ -980,15 +980,9 @@
       if (sep >= 0) return { cardId: rest.slice(0, sep), subTag: rest.slice(sep + 2) };
       return { cardId: rest, subTag: '' };
     }
+
     if (state.showSubCardsOnBoard === undefined) state.showSubCardsOnBoard = false;
     if (state.activeParentCardId === undefined) state.activeParentCardId = '';
-
-    function cleanTopBarSubBtnM() {
-      const oldBtn = document.getElementById('mToggleSubCardsBtn');
-      if (oldBtn) oldBtn.remove();
-      const bar = document.getElementById('mBoardTopBar');
-      if (bar) bar.style.flexWrap = 'nowrap';
-    }
 
     window.toggleBoardSubCardsM = function() {
       state.showSubCardsOnBoard = !state.showSubCardsOnBoard;
@@ -1008,6 +1002,114 @@
       renderBoard();
     };
 
+    function renderBoardFilterControlsM(cat, bigCardsInCat, subCardsInCat, parentsWithSubs, subTags) {
+      const body = document.getElementById('mBoardBody');
+      if (!body || !body.parentNode) return;
+
+      let ctrlBox = document.getElementById('mBoardSubControls');
+      if (!ctrlBox) {
+        ctrlBox = document.createElement('div');
+        ctrlBox.id = 'mBoardSubControls';
+        ctrlBox.style.cssText = 'padding:6px 10px 2px;background:transparent;flex-shrink:0;';
+        body.parentNode.insertBefore(ctrlBox, body);
+      }
+
+      if (cat === '知识库' || cat === '笔记书架') {
+        ctrlBox.style.display = 'none';
+        ctrlBox.innerHTML = '';
+        return;
+      }
+
+      ctrlBox.style.display = 'block';
+      ctrlBox.innerHTML = '';
+
+      // 第 1 排：仅大卡 / 含子卡 切换按钮
+      const row1 = document.createElement('div');
+      row1.className = 'h-scroll-bar';
+      row1.style.cssText = 'margin-bottom:5px;align-items:center;';
+
+      const subCntTxt = subCardsInCat.length > 0 ? (' ' + subCardsInCat.length) : '';
+      const toggleBtn = document.createElement('button');
+      toggleBtn.type = 'button';
+      toggleBtn.className = 'pill-btn' + (state.showSubCardsOnBoard ? ' active' : '');
+      toggleBtn.style.cssText = 'padding:5px 12px;font-size:12.5px;font-weight:700;';
+      toggleBtn.textContent = (state.showSubCardsOnBoard ? '🧩 含子卡' : '🧩 仅大卡') + subCntTxt;
+      toggleBtn.onclick = function(e) {
+        e.preventDefault();
+        e.stopPropagation();
+        window.toggleBoardSubCardsM();
+      };
+      row1.appendChild(toggleBtn);
+      ctrlBox.appendChild(row1);
+
+      // 第 2 排：按了「含子卡」后，上方出现多一排「大卡」「大卡的名字」
+      if (state.showSubCardsOnBoard) {
+        const row2 = document.createElement('div');
+        row2.className = 'h-scroll-bar';
+        row2.style.cssText = 'margin-bottom:5px;';
+
+        const bigBtn = document.createElement('button');
+        bigBtn.type = 'button';
+        bigBtn.className = 'pill-btn' + (!state.activeParentCardId ? ' active' : '');
+        bigBtn.textContent = '大卡';
+        bigBtn.onclick = function(e) {
+          e.preventDefault();
+          e.stopPropagation();
+          window.selectBoardParentCardM('');
+        };
+        row2.appendChild(bigBtn);
+
+        parentsWithSubs.forEach(function(p) {
+          const pid = String(p.id || '').trim();
+          const pBtn = document.createElement('button');
+          pBtn.type = 'button';
+          pBtn.className = 'pill-btn' + (state.activeParentCardId === pid ? ' active' : '');
+          pBtn.textContent = p.title || '未命名大卡';
+          pBtn.onclick = function(e) {
+            e.preventDefault();
+            e.stopPropagation();
+            window.selectBoardParentCardM(pid);
+          };
+          row2.appendChild(pBtn);
+        });
+
+        ctrlBox.appendChild(row2);
+      }
+
+      // 第 3 排：标签栏保持不变，点「大卡的名字」后再点标签可筛选含该标签的小卡
+      if (subTags.length > 0) {
+        const row3 = document.createElement('div');
+        row3.className = 'h-scroll-bar';
+        row3.style.cssText = 'margin-bottom:4px;';
+
+        const allTagBtn = document.createElement('button');
+        allTagBtn.type = 'button';
+        allTagBtn.className = 'pill-btn' + (!state.activeSubTag ? ' active' : '');
+        allTagBtn.textContent = '全部';
+        allTagBtn.onclick = function(e) {
+          e.preventDefault();
+          e.stopPropagation();
+          window.selectBoardSubTagM('');
+        };
+        row3.appendChild(allTagBtn);
+
+        subTags.forEach(function(t) {
+          const tBtn = document.createElement('button');
+          tBtn.type = 'button';
+          tBtn.className = 'pill-btn' + (state.activeSubTag === t ? ' active' : '');
+          tBtn.textContent = t;
+          tBtn.onclick = function(e) {
+            e.preventDefault();
+            e.stopPropagation();
+            window.selectBoardSubTagM(t);
+          };
+          row3.appendChild(tBtn);
+        });
+
+        ctrlBox.appendChild(row3);
+      }
+    }
+
     function switchBoard(cat, btn) {
       state.activeBoard = cat;
       state.activeSubTag = '';
@@ -1015,17 +1117,23 @@
       document.querySelectorAll('#mBoardTabs .pill-btn').forEach(function(b) { b.classList.remove('active'); });
       if (btn) btn.classList.add('active');
       const bar = document.getElementById('mBoardTopBar');
-      if (cat === '知识库') bar.innerHTML = '';
-      else if (cat === '笔记书架') bar.innerHTML = '<button type="button" class="btn-primary" style="padding:4px 10px;font-size:12px;" onclick="createShelfNote()">+ 笔记</button>';
-      else {
-        bar.innerHTML = '<button type="button" class="btn-primary" style="padding:4px 10px;font-size:12px;" onclick="openCardOverlay(null, null, true)">+ 卡片</button>';
-        if (typeof injectBoardNoteBtnM === 'function') injectBoardNoteBtnM();
+      if (bar) {
+        if (cat === '知识库') bar.innerHTML = '';
+        else if (cat === '笔记书架') bar.innerHTML = '<button type="button" class="btn-primary" style="padding:4px 10px;font-size:12px;" onclick="createShelfNote()">+ 笔记</button>';
+        else bar.innerHTML = '<button type="button" class="btn-primary" style="padding:4px 10px;font-size:12px;" onclick="openCardOverlay(null, null, true)">+ 卡片</button>';
       }
       renderBoard();
     }
 
-    function createShelfNote() { openNoteOverlay(null, true, '', ''); window._editingShelfNote = true; const t = document.getElementById('mnTag'); if (t) { t.value = ''; t.placeholder = '书架分层'; } }
+    function createShelfNote() {
+      openNoteOverlay(null, true, '', '');
+      window._editingShelfNote = true;
+      const t = document.getElementById('mnTag');
+      if (t) { t.value = ''; t.placeholder = '书架分层'; }
+    }
+
     function renderNoteBookshelf(body) {
+      renderBoardFilterControlsM('笔记书架', [], [], [], []);
       const linkedIds = new Set(getSysJsonNote(SHELF_CFG_TAG, []));
       const shelfNotes = state.notes.filter(function(n) { return !n.archived && !isSysShelfCfg(n) && !isSubNote(n) && (isShelfOnlyNote(n) || linkedIds.has(n.id)); });
       if (!shelfNotes.length) { body.innerHTML = '<div class="empty-msg">📖 书架为空</div>'; return; }
@@ -1052,10 +1160,13 @@
         return '<div class="v-shelf-section"><div class="v-shelf-header"><span>✦ ' + esc(k) + ' ' + orderedNotes.length + '</span></div><div class="v-shelf-row">' + orderedNotes.map(renderSpine).join('') + '</div></div>';
       }).join('');
     }
+
     function renderBoard() {
       const cat = state.activeBoard, body = document.getElementById('mBoardBody');
+      if (!body) return;
       if (cat === '笔记书架') { renderNoteBookshelf(body); return; }
       if (cat === '知识库') {
+        renderBoardFilterControlsM('知识库', [], [], [], []);
         if (!state.books.length) { body.innerHTML = '<div class="empty-msg">❀ 书柜为空</div>'; return; }
         const tagGroups = {}, untagged = [], finished = [];
         state.books.forEach(function(b) { if (b.isFinished) finished.push(b); else if (b.tag && b.tag.trim()) { const t = b.tag.trim(); if (!tagGroups[t]) tagGroups[t] = []; tagGroups[t].push(b); } else untagged.push(b); });
@@ -1069,7 +1180,8 @@
         body.innerHTML = sHtml; return;
       }
 
-      cleanTopBarSubBtnM();
+      const oldTopBtn = document.getElementById('mToggleSubCardsBtn');
+      if (oldTopBtn) oldTopBtn.remove();
 
       const links = state.quickLinks.filter(function(l) { return l.category === cat; });
       const bigCardsInCat = state.cards.filter(function(c) {
@@ -1090,12 +1202,13 @@
         state.activeParentCardId = '';
       }
 
-      // 标签栏保持不变（包含当前板块大卡与子卡的所有标签）
       const tagSourceCards = state.showSubCardsOnBoard ? bigCardsInCat.concat(subCardsInCat) : bigCardsInCat;
       const subTags = [...new Set(tagSourceCards.map(function(c) { return (c.subType || '').trim(); }).filter(Boolean))];
       if (state.activeSubTag && subTags.indexOf(state.activeSubTag) === -1) {
         state.activeSubTag = '';
       }
+
+      renderBoardFilterControlsM(cat, bigCardsInCat, subCardsInCat, parentsWithSubs, subTags);
 
       let pool = [];
       if (!state.showSubCardsOnBoard || !state.activeParentCardId) {
@@ -1113,36 +1226,6 @@
       let html = '';
       if (links.length > 0) {
         html += '<div class="quick-links-bar"><span style="font-size:11.5px;font-weight:700;color:#644094;">⚡</span>' + links.map(function(l) { return '<a class="ql-chip" style="background:' + esc(l.color || '#fff') + ';" href="javascript:void(0)" onclick="openQuickLink(\'' + esc(l.url) + '\',\'' + esc(l.title) + '\')">' + esc(l.title) + '</a>'; }).join('') + '</div>';
-      }
-
-      // 放在看板内容区顶部：触控区域宽大，不会被顶栏裁切遮挡
-      const subCntTxt = subCardsInCat.length > 0 ? (' ' + subCardsInCat.length) : '';
-      html += '<div id="mSubModeBar" class="h-scroll-bar" style="margin-bottom:6px;align-items:center;">' +
-        '<button type="button" class="pill-btn ' + (state.showSubCardsOnBoard ? 'active' : '') + '" style="padding:5px 12px;font-size:12.5px;font-weight:700;" onclick="window.toggleBoardSubCardsM()">' +
-          (state.showSubCardsOnBoard ? ('🧩 含子卡' + subCntTxt) : ('🧩 仅大卡' + subCntTxt)) +
-        '</button>' +
-      '</div>';
-
-      // 按了「含子卡」后，上方出现多一排：「大卡」「大卡的名字」
-      if (state.showSubCardsOnBoard) {
-        html += '<div id="mParentFilterBar" class="h-scroll-bar" style="margin-bottom:6px;">' +
-          '<button type="button" class="pill-btn ' + (!state.activeParentCardId ? 'active' : '') + '" data-pid="" onclick="window.selectBoardParentCardM(this.dataset.pid)">大卡</button>' +
-          parentsWithSubs.map(function(p) {
-            const pid = String(p.id || '').trim();
-            const isAct = state.activeParentCardId === pid;
-            return '<button type="button" class="pill-btn ' + (isAct ? 'active' : '') + '" data-pid="' + esc(pid) + '" onclick="window.selectBoardParentCardM(this.dataset.pid)">' + esc(p.title || '未命名大卡') + '</button>';
-          }).join('') +
-        '</div>';
-      }
-
-      // 标签栏保持不变，点「大卡的名字」后再点标签可筛选含该标签的小卡
-      if (subTags.length) {
-        html += '<div id="mTagFilterBar" class="h-scroll-bar" style="margin-bottom:8px;">' +
-          '<button type="button" class="pill-btn ' + (!state.activeSubTag ? 'active' : '') + '" data-tag="" onclick="window.selectBoardSubTagM(this.dataset.tag)">全部</button>' +
-          subTags.map(function(t) {
-            return '<button type="button" class="pill-btn ' + (state.activeSubTag === t ? 'active' : '') + '" data-tag="' + esc(t) + '" onclick="window.selectBoardSubTagM(this.dataset.tag)">' + esc(t) + '</button>';
-          }).join('') +
-        '</div>';
       }
 
       if (!cards.length) { body.innerHTML = html + '<div class="empty-msg">暂无匹配卡片</div>'; return; }
