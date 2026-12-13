@@ -996,14 +996,13 @@
         btn.type = 'button';
         btn.id = 'mToggleSubCardsBtn';
         btn.className = 'btn-ghost';
-        btn.style.cssText = 'padding:4px 9px;font-size:12px;cursor:pointer;';
-        btn.onclick = function(e) {
-          e.preventDefault();
-          e.stopPropagation();
-          window.toggleBoardSubCardsM();
-        };
+        btn.style.cssText = 'padding:4px 9px;font-size:12px;cursor:pointer;position:relative;z-index:5;';
         bar.insertBefore(btn, bar.firstChild);
       }
+      btn.onclick = function(e) {
+        if (e) { e.preventDefault(); e.stopPropagation(); }
+        window.toggleBoardSubCardsM();
+      };
       const cntTxt = (typeof subCount === 'number' && subCount > 0) ? (' ' + subCount) : '';
       btn.textContent = (state.showSubCardsOnBoard ? '🧩 含子卡' : '🧩 仅大卡') + cntTxt;
       btn.style.background = state.showSubCardsOnBoard ? '#eef0fc' : '#ffffff';
@@ -1104,7 +1103,6 @@
 
       ensureBoardSubToggleBtnM(subCardsInCat.length);
 
-      // 若之前选中的大卡已不存在或不再有子卡，自动回到「大卡」
       const parentsWithSubs = bigCardsInCat.filter(function(p) {
         const pid = String(p.id || '').trim();
         return subCardsInCat.some(function(sc) { return String(sc.parentId || '').trim() === pid; });
@@ -1113,23 +1111,24 @@
         state.activeParentCardId = '';
       }
 
-      // 标签池：开启「含子卡」时包含大卡与小卡的所有标签，切换大卡时标签栏保持不变
+      // 标签栏保持不变（包含当前板块大卡与子卡的所有标签）
       const tagSourceCards = state.showSubCardsOnBoard ? bigCardsInCat.concat(subCardsInCat) : bigCardsInCat;
       const subTags = [...new Set(tagSourceCards.map(function(c) { return (c.subType || '').trim(); }).filter(Boolean))];
       if (state.activeSubTag && subTags.indexOf(state.activeSubTag) === -1) {
         state.activeSubTag = '';
       }
 
-      // 组合筛选：1. 大卡/子卡维度  2. 标签维度
+      // 筛选逻辑：
+      // 1. 未开「含子卡」 -> 只看大卡
+      // 2. 开了「含子卡」且选中「大卡」 -> 看大卡
+      // 3. 开了「含子卡」且选中「大卡的名字」 -> 看该大卡下的小卡（可再叠加下方标签筛选）
       let pool = [];
-      if (!state.showSubCardsOnBoard) {
+      if (!state.showSubCardsOnBoard || !state.activeParentCardId) {
         pool = bigCardsInCat;
-      } else if (state.activeParentCardId) {
+      } else {
         pool = subCardsInCat.filter(function(c) {
           return String(c.parentId || '').trim() === state.activeParentCardId;
         });
-      } else {
-        pool = bigCardsInCat.concat(subCardsInCat);
       }
 
       const cards = state.activeSubTag
@@ -1141,7 +1140,7 @@
         html += '<div class="quick-links-bar"><span style="font-size:11.5px;font-weight:700;color:#644094;">⚡</span>' + links.map(function(l) { return '<a class="ql-chip" style="background:' + esc(l.color || '#fff') + ';" href="javascript:void(0)" onclick="openQuickLink(\'' + esc(l.url) + '\',\'' + esc(l.title) + '\')">' + esc(l.title) + '</a>'; }).join('') + '</div>';
       }
 
-      // 按了「含子卡」后，在标签排上方多出一排：「大卡」「大卡的名字」
+      // 按了「含子卡」后，上方出现多一排：「大卡」「大卡的名字」
       if (state.showSubCardsOnBoard) {
         html += '<div id="mParentFilterBar" class="h-scroll-bar" style="margin-bottom:5px;">' +
           '<button type="button" class="pill-btn ' + (!state.activeParentCardId ? 'active' : '') + '" data-pid="" onclick="selectBoardParentCardM(this.dataset.pid)">大卡</button>' +
@@ -1153,7 +1152,7 @@
         '</div>';
       }
 
-      // 标签排保持不变，可与上方「大卡的名字」叠加筛选出含标签的小卡
+      // 标签栏保持不变，点「大卡的名字」后再点标签可筛选含该标签的小卡
       if (subTags.length) {
         html += '<div id="mTagFilterBar" class="h-scroll-bar">' +
           '<button type="button" class="pill-btn ' + (!state.activeSubTag ? 'active' : '') + '" data-tag="" onclick="selectBoardSubTagM(this.dataset.tag)">全部</button>' +
@@ -2042,22 +2041,11 @@
       state.editingChecklist.splice(to, 0, moved);
       renderCkList();
     }
-   /* ========== 手机版：来电级实时本地暂存 + 切后台立即同步 + 断线草稿与现场恢复 ========== */
-    let _mCloudTimer = null, _mAutoSaving = false, _mManualLock = false;
+   /* ========== 手机版：轻量防抖实时暂存（零卡顿） + 来电切后台立即同步 ========== */
+    let _mDraftTimer = null, _mCloudTimer = null, _mAutoSaving = false, _mManualLock = false;
     const DRAFT_NOTE_KEY = 'lavender_draft_note_v1';
     const DRAFT_CARD_KEY = 'lavender_draft_card_v1';
     const ACTIVE_SESSION_KEY = 'lavender_active_session_v1';
-
-    function flushCacheNow() {
-      clearTimeout(cacheTimer);
-      try {
-        localStorage.setItem(CACHE_KEY, JSON.stringify({
-          cards: state.cards, quickLinks: state.quickLinks, notes: state.notes, books: state.books,
-          calendar: state.calendar, writableCalendars: state.writableCalendars, tasks: state.tasks,
-          recentFiles: state.recentFiles, rootFolders: state.rootFolders, dbUrl: state.dbUrl
-        }));
-      } catch (e) {}
-    }
 
     function saveLocalDraft(kind, dataObj) {
       try {
@@ -2164,7 +2152,7 @@
       };
     }
 
-    // 每次输入立刻同步写入本地缓存与草稿（来电话瞬间断网或杀后台也不会丢）
+    // 仅保存当前单条草稿（不序列化整本数据库，杜绝输入卡顿）
     function snapshotCurrentDraftNow() {
       const noteOv = document.getElementById('mNoteOverlay');
       if (noteOv && noteOv.classList.contains('show') && state.noteEditMode) {
@@ -2174,7 +2162,6 @@
           const idx = state.notes.findIndex(function(x) { return String(x.id).trim() === d.id; });
           if (idx >= 0) state.notes[idx] = localNote; else state.notes.unshift(localNote);
           saveLocalDraft('note', d);
-          flushCacheNow();
         }
       }
       const cardOv = document.getElementById('mCardOverlay');
@@ -2183,7 +2170,6 @@
         if (d) {
           upsertLocalCard(Object.assign({ progress: d.pct, updatedAt: '刚刚' }, d.payload));
           saveLocalDraft('card', d);
-          flushCacheNow();
         }
       }
       saveActiveEditSession();
@@ -2205,6 +2191,7 @@
       if (noteOpen) {
         const d = buildNotePayloadFromUI(); if (!d) return;
         snapshotCurrentDraftNow();
+        saveCache();
         if (!navigator.onLine) { queueOfflineOp({ type: 'saveNote', payload: d.payload }); flashSaveBtn('mnSaveBtn', '✓ 已存'); return; }
         if (_mAutoSaving && !forceFlush) return;
         _mAutoSaving = true;
@@ -2212,11 +2199,10 @@
         if (btn && btn.textContent === '💾') btn.textContent = '⏳';
         google.script.run.withSuccessHandler(function(saved) {
           _mAutoSaving = false;
-          // 只有云端确认保存成功后才清除本地草稿
           clearLocalDraft('note');
           const i = state.notes.findIndex(function(x) { return String(x.id).trim() === d.id || String(x.id).trim() === String(saved.id).trim(); });
           if (i >= 0) state.notes[i] = saved;
-          renderNotes(); if (d.cid) renderCardChildNotes(d.cid); flushCacheNow(); flashSaveBtn('mnSaveBtn', '✓ 已存');
+          renderNotes(); if (d.cid) renderCardChildNotes(d.cid); saveCache(); flashSaveBtn('mnSaveBtn', '✓ 已存');
         }).withFailureHandler(function() {
           _mAutoSaving = false;
           queueOfflineOp({ type: 'saveNote', payload: d.payload });
@@ -2225,6 +2211,7 @@
         const d = buildCardPayloadFromUI(); if (!d) return;
         snapshotCurrentDraftNow();
         renderBoard();
+        saveCache();
         if (!navigator.onLine) { queueOfflineOp({ type: 'saveCard', payload: d.payload }); flashSaveBtn('mcSaveBtn', '✓ 已存'); return; }
         if (_mAutoSaving && !forceFlush) return;
         _mAutoSaving = true;
@@ -2234,7 +2221,7 @@
           _mAutoSaving = false;
           clearLocalDraft('card');
           if (saved && saved.id) upsertLocalCard(saved);
-          renderBoard(); flushCacheNow(); flashSaveBtn('mcSaveBtn', '✓ 已存');
+          renderBoard(); saveCache(); flashSaveBtn('mcSaveBtn', '✓ 已存');
         }).withFailureHandler(function() {
           _mAutoSaving = false;
           queueOfflineOp({ type: 'saveCard', payload: d.payload });
@@ -2245,23 +2232,19 @@
     function scheduleMobileAutoSave(e) {
       const tid = e && e.target ? e.target.id : '';
       if (tid === 'mcNewSub' || tid === 'mcNewCk' || tid === 'mcCardNoteSearchInp' || tid === 'mnLinkSearchInp' || tid === 'dipSearchInpM' || tid === 'mFloatMemoSearch') return;
-      snapshotCurrentDraftNow();
+      clearTimeout(_mDraftTimer);
+      _mDraftTimer = setTimeout(snapshotCurrentDraftNow, 400);
       clearTimeout(_mCloudTimer);
-      _mCloudTimer = setTimeout(function() { silentAutoSaveMobile(false); }, 650);
+      _mCloudTimer = setTimeout(function() { silentAutoSaveMobile(false); }, 1500);
     }
 
     ['mNoteOverlay', 'mCardOverlay'].forEach(function(id) {
       const el = document.getElementById(id);
-      if (el) {
-        el.addEventListener('input', scheduleMobileAutoSave);
-        el.addEventListener('change', scheduleMobileAutoSave);
-        el.addEventListener('keyup', scheduleMobileAutoSave);
-        el.addEventListener('compositionend', scheduleMobileAutoSave);
-      }
+      if (el) el.addEventListener('input', scheduleMobileAutoSave);
     });
 
-    // 来电话、锁屏、切出应用、失去焦点时立刻本地落盘并同步云端
     function emergencyFlushOnLeave() {
+      clearTimeout(_mDraftTimer);
       clearTimeout(_mCloudTimer);
       snapshotCurrentDraftNow();
       silentAutoSaveMobile(true);
@@ -2270,9 +2253,7 @@
       if (document.visibilityState === 'hidden') emergencyFlushOnLeave();
     });
     window.addEventListener('pagehide', emergencyFlushOnLeave);
-    window.addEventListener('blur', emergencyFlushOnLeave);
 
-    // 若通话期间页面曾被手机系统杀掉，重新进入时自动恢复未传完的草稿并回到刚才编辑的页面
     (function recoverPendingMobileDraftsAndSession() {
       let restoredNoteId = '', restoredCardId = '';
       try {
@@ -2287,7 +2268,7 @@
             queueOfflineOp({ type: 'saveNote', payload: nd.payload });
             clearLocalDraft('note');
             renderNotes();
-            flushCacheNow();
+            saveCache();
           }
         }
         const cdRaw = localStorage.getItem(DRAFT_CARD_KEY);
@@ -2299,13 +2280,12 @@
             queueOfflineOp({ type: 'saveCard', payload: cd.payload });
             clearLocalDraft('card');
             renderBoard();
-            flushCacheNow();
+            saveCache();
           }
         }
         const sesRaw = localStorage.getItem(ACTIVE_SESSION_KEY);
         if (sesRaw) {
           const ses = JSON.parse(sesRaw);
-          // 仅在 6 小时内中断的编辑现场自动恢复打开
           if (ses && ses.ts && (Date.now() - ses.ts < 6 * 3600 * 1000)) {
             setTimeout(function() {
               if (ses.cardOpen && (ses.cardId || restoredCardId)) {
@@ -2323,6 +2303,7 @@
     const _origCloseOverlay_as = closeOverlay;
     closeOverlay = function(id) {
       if (id === 'mCardOverlay' || id === 'mNoteOverlay') {
+        clearTimeout(_mDraftTimer);
         clearTimeout(_mCloudTimer);
         snapshotCurrentDraftNow();
         silentAutoSaveMobile(true);
@@ -2332,10 +2313,11 @@
     };
 
     const _origSubmitNote_as = submitNote;
-    submitNote = function() { clearTimeout(_mCloudTimer); _origSubmitNote_as(); clearLocalDraft('note'); saveActiveEditSession(); };
+    submitNote = function() { clearTimeout(_mDraftTimer); clearTimeout(_mCloudTimer); _origSubmitNote_as(); clearLocalDraft('note'); saveActiveEditSession(); };
 
     const _origSubmitCard_as = submitCard;
     submitCard = function() {
+      clearTimeout(_mDraftTimer);
       clearTimeout(_mCloudTimer);
       if (_mManualLock) return;
       _mManualLock = true;
@@ -3367,15 +3349,20 @@
         const st = document.createElement('style');
         st.id = 'driveImgPickerStyleM';
         st.textContent =
-          '#mNoteOverlay img.note-inline-img, #mCardOverlay img.note-inline-img { max-width:100%; max-height:360px; width:auto; height:auto; border-radius:8px; margin:8px 0; display:block; box-shadow:0 2px 8px rgba(56,65,130,0.1); }' +
-          '.dip-folder-grid-m { display:grid; grid-template-columns:repeat(2, 1fr); gap:6px; margin-bottom:10px; }' +
-          '.dip-folder-card-m { display:flex; align-items:center; gap:6px; padding:7px 8px; background:#f3f4fc; border:1px solid #dce0f4; border-radius:8px; font-size:12px; font-weight:700; color:#363e75; overflow:hidden; }' +
-          '.dip-folder-card-m span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }' +
-          '.dip-img-grid-m { display:grid; grid-template-columns:repeat(3, 1fr); gap:7px; }' +
-          '.dip-img-card-m { background:#fff; border:1px solid #dfe3f4; border-radius:8px; overflow:hidden; display:flex; flex-direction:column; }' +
-          '.dip-thumb-box-m { width:100%; height:76px; background:#f5f6fc; display:flex; align-items:center; justify-content:center; overflow:hidden; }' +
-          '.dip-thumb-box-m img { width:100%; height:100%; object-fit:cover; display:block; }' +
-          '.dip-img-name-m { padding:3px 5px; font-size:10.5px; color:#3d4466; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; background:#fcfcff; border-top:1px solid #f0f1f8; }';
+          ':root { --m-nav-h: 58px; }' +
+          '#mBoardBody, #mNoteList, .m-tab-page, .m-scroll { padding-bottom: calc(var(--m-nav-h, 58px) + 36px) !important; }' +
+          '#mCardOverlay .m-ov-body, #mNoteOverlay .m-ov-body { padding-bottom: 36px !important; }' +
+          '#mCardOverlay, #mNoteOverlay, #mPreviewOverlay, #offlinePdfViewerOverlay, #mEventOverlay, #mTaskOverlay, #mLinkPickerOverlay {' +
+          '  bottom: var(--m-nav-h, 58px) !important;' +
+          '  height: auto !important;' +
+          '  max-height: calc(100dvh - var(--m-nav-h, 58px)) !important;' +
+          '}' +
+          '.m-resume-note-bar { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:8px 12px; margin-bottom:8px; background:linear-gradient(90deg, #edeafa, #f4eefc); border:1px solid #bfc7f0; border-radius:10px; font-size:12.5px; font-weight:700; color:#363e75; cursor:pointer; }' +
+          '.m-float-memo { position:fixed; left:10px; right:10px; top:52px; max-height:42dvh; z-index:90000; background:#fff; border:1.5px solid #8c98d6; border-radius:14px; box-shadow:0 8px 26px rgba(46,54,116,0.24); display:none; flex-direction:column; overflow:hidden; }' +
+          '.m-float-memo.show { display:flex; }' +
+          '.m-float-memo.minimized { max-height:38px !important; }' +
+          '.m-float-memo-head { display:flex; align-items:center; justify-content:space-between; gap:6px; padding:7px 10px; background:#edeafa; border-bottom:1px solid #dfe3f4; font-size:12.5px; font-weight:700; color:#363e75; flex-shrink:0; }' +
+          '.m-float-memo-body { flex:1; overflow-y:auto; padding:8px 10px; font-size:13px; line-height:1.7; -webkit-overflow-scrolling:touch; }';
         document.head.appendChild(st);
       }
 
