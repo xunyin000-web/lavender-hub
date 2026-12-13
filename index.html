@@ -1043,6 +1043,76 @@
         return '<div class="v-shelf-section"><div class="v-shelf-header"><span>✦ ' + esc(k) + ' ' + orderedNotes.length + '</span></div><div class="v-shelf-row">' + orderedNotes.map(renderSpine).join('') + '</div></div>';
       }).join('');
     }
+    if (state.showSubCardsOnBoard === undefined) state.showSubCardsOnBoard = true;
+    function syncBoardSubToggleBtnM(subCount) {
+      const btn = document.getElementById('mToggleSubCardsBtn');
+      if (!btn) return;
+      const cntTxt = typeof subCount === 'number' ? (' (' + subCount + ')') : '';
+      btn.textContent = (state.showSubCardsOnBoard ? '🧩 含子卡' : '🧩 仅大卡') + cntTxt;
+      btn.style.background = state.showSubCardsOnBoard ? '#eef0fc' : '#ffffff';
+      btn.style.color = state.showSubCardsOnBoard ? '#424ea3' : '#656b8a';
+      btn.style.fontWeight = state.showSubCardsOnBoard ? '700' : '600';
+      btn.style.borderColor = state.showSubCardsOnBoard ? '#bfc7f0' : 'var(--lav-mist)';
+    }
+    window.toggleBoardSubCardsM = function() {
+      state.showSubCardsOnBoard = !state.showSubCardsOnBoard;
+      syncBoardSubToggleBtnM();
+      renderBoard();
+    };
+    function switchBoard(cat, btn) {
+      state.activeBoard = cat; state.activeSubTag = '';
+      document.querySelectorAll('#mBoardTabs .pill-btn').forEach(function(b) { b.classList.remove('active'); });
+      if (btn) btn.classList.add('active');
+      const bar = document.getElementById('mBoardTopBar');
+      if (cat === '知识库') bar.innerHTML = '';
+      else if (cat === '笔记书架') bar.innerHTML = '<button class="btn-primary" style="padding:4px 10px;font-size:12px;" onclick="createShelfNote()">+ 笔记</button>';
+      else bar.innerHTML =
+        '<button type="button" class="btn-ghost" id="mToggleSubCardsBtn" style="padding:4px 9px;font-size:12px;" onclick="window.toggleBoardSubCardsM()">🧩 含子卡</button>' +
+        '<button type="button" class="btn-primary" style="padding:4px 10px;font-size:12px;" onclick="openCardOverlay(null, null, true)">+ 卡片</button>';
+      syncBoardSubToggleBtnM();
+      renderBoard();
+    }
+    (function initBoardTopSubToggleM() {
+      const bar = document.getElementById('mBoardTopBar');
+      if (bar && !document.getElementById('mToggleSubCardsBtn')) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'btn-ghost';
+        b.id = 'mToggleSubCardsBtn';
+        b.style.cssText = 'padding:4px 9px;font-size:12px;';
+        b.onclick = function() { window.toggleBoardSubCardsM(); };
+        bar.insertBefore(b, bar.firstChild);
+        syncBoardSubToggleBtnM();
+      }
+    })();
+    function createShelfNote() { openNoteOverlay(null, true, '', ''); window._editingShelfNote = true; const t = document.getElementById('mnTag'); if (t) { t.value = ''; t.placeholder = '书架分层'; } }
+    function renderNoteBookshelf(body) {
+      const linkedIds = new Set(getSysJsonNote(SHELF_CFG_TAG, []));
+      const shelfNotes = state.notes.filter(function(n) { return !n.archived && !isSysShelfCfg(n) && !isSubNote(n) && (isShelfOnlyNote(n) || linkedIds.has(n.id)); });
+      if (!shelfNotes.length) { body.innerHTML = '<div class="empty-msg">📖 书架为空</div>'; return; }
+      const groups = {};
+      shelfNotes.forEach(function(n) {
+        let g = '未分类';
+        const cn = parseCardNoteTag(n.tag);
+        if (isShelfOnlyNote(n)) g = n.tag.slice(10).trim() || '未分类';
+        else if (cn) { const c = state.cards.find(function(x) { return String(x.id).trim() === String(cn.cardId).trim(); }); g = '🗂️ ' + (c ? c.title : '卡片'); }
+        else if (n.tag && n.tag.trim()) g = n.tag.trim();
+        if (!groups[g]) groups[g] = []; groups[g].push(n);
+      });
+      const cloudOrder = getSysJsonNote(SHELF_ORDER_TAG, {});
+      const rawKeys = Object.keys(groups).sort(function(a, b) { return a === '未分类' ? 1 : (b === '未分类' ? -1 : 0); });
+      const keys = applyCloudOrder(cloudOrder['nshelf_cats'], rawKeys, function(k) { return k; });
+      const renderSpine = function(n, idx) {
+        const cn = parseCardNoteTag(n.tag), cid = cn ? cn.cardId : '';
+        const bg = (!n.color || n.color === '#ffffff') ? '#f6f4fd' : n.color, h = 136 + (((n.title || '').length * 7 + idx * 11) % 20);
+        const badge = cn ? '卡' : (!isShelfOnlyNote(n) ? '联' : '');
+        return '<div class="v-book-spine" style="height:' + h + 'px;background:' + esc(bg) + ';" onclick="openNoteOverlay(\'' + esc(n.id) + '\', false, \'' + esc(cid) + '\', \'\')"><div class="v-spine-band"></div><div class="v-spine-title">' + esc(n.title || '无标题') + '</div><div style="width:100%;display:flex;flex-direction:column;align-items:center;gap:2px;"><span class="v-spine-badge">' + badge + '</span><div class="v-spine-band"></div></div></div>';
+      };
+      body.innerHTML = keys.map(function(k) {
+        const orderedNotes = applyCloudOrder(cloudOrder['nshelf_books_' + k], groups[k], function(n) { return n.id; });
+        return '<div class="v-shelf-section"><div class="v-shelf-header"><span>✦ ' + esc(k) + ' ' + orderedNotes.length + '</span></div><div class="v-shelf-row">' + orderedNotes.map(renderSpine).join('') + '</div></div>';
+      }).join('');
+    }
     function renderBoard() {
       const cat = state.activeBoard, body = document.getElementById('mBoardBody');
       if (cat === '笔记书架') { renderNoteBookshelf(body); return; }
@@ -1060,10 +1130,19 @@
         body.innerHTML = sHtml; return;
       }
       const links = state.quickLinks.filter(function(l) { return l.category === cat; });
+      const catSubCards = state.cards.filter(function(c) {
+        const pid = String(c.parentId || '').trim();
+        if (!pid) return false;
+        const parent = state.cards.find(function(p) { return String(p.id || '').trim() === pid; });
+        return parent ? (parent.category === cat) : (c.category === cat);
+      });
+      syncBoardSubToggleBtnM(catSubCards.length);
+
       const allTop = state.cards.filter(function(c) {
-        if (!c.parentId) return c.category === cat;
+        const pid = String(c.parentId || '').trim();
+        if (!pid) return c.category === cat;
         if (!state.showSubCardsOnBoard) return false;
-        const parent = state.cards.find(function(p) { return p.id === c.parentId; });
+        const parent = state.cards.find(function(p) { return String(p.id || '').trim() === pid; });
         return parent ? (parent.category === cat) : (c.category === cat);
       });
       const subTags = [...new Set(allTop.map(function(c) { return (c.subType || '').trim(); }).filter(Boolean))];
@@ -1074,19 +1153,21 @@
       if (!cards.length) { body.innerHTML = html + '<div class="empty-msg">暂无卡片</div>'; return; }
       const active = cards.filter(function(c) { return c.status !== '已完成'; }), done = cards.filter(function(c) { return c.status === '已完成'; });
       const renderOne = function(c) {
+        const cid = String(c.id || '').trim();
+        const pid = String(c.parentId || '').trim();
         const isDone = c.status === '已完成', stClass = isDone ? 'st-done' : c.status === '进行中' ? 'st-doing' : 'st-todo';
-        const subs = state.cards.filter(function(x) { return x.parentId === c.id; }), ckList = parseCardChecklist(c.checklist);
+        const subs = state.cards.filter(function(x) { return String(x.parentId || '').trim() === cid; }), ckList = parseCardChecklist(c.checklist);
         const hideProg = !subs.length && !ckList.length && Number(c.currentVal || 0) === 0 && Number(c.targetVal) === 0;
         const pct = subs.length ? Math.round(subs.reduce(function(s, x) { return s + (x.progress || 0); }, 0) / subs.length) : (c.progress || 0);
-        const parentCard = c.parentId ? state.cards.find(function(x) { return x.id === c.parentId; }) : null;
+        const parentCard = pid ? state.cards.find(function(x) { return String(x.id || '').trim() === pid; }) : null;
         const cardStyles = [];
         if (c.color) cardStyles.push('background:' + esc(c.color));
-        if (c.parentId) cardStyles.push('border-left:3.5px solid #8c98d6');
+        if (pid) cardStyles.push('border-left:3.5px solid #8c98d6');
         const bgStyle = cardStyles.length ? ('style="' + cardStyles.join(';') + ';"') : '';
-        const coverUrl = c.parentId ? '' : getCardCover(c.linkUrl);
+        const coverUrl = pid ? '' : getCardCover(c.linkUrl);
         const chips = subs.slice(0, 3).map(function(sc) { return '<span class="l-chip l-chip-sub" onclick="event.stopPropagation();openCardOverlay(\'' + esc(sc.id) + '\',null,false)">🧩 ' + esc(sc.title) + '</span>'; }).join('');
         const dateBadges = formatCardDateBadges(c.startDate, c.dueDate);
-        const parentTagHtml = c.parentId ? '<span class="k-tag" style="background:#eef0fd;color:#424ea3;border-color:#c2caf5;">↳ 🧩 ' + esc(parentCard ? parentCard.title : '大卡片') + '</span>' : '';
+        const parentTagHtml = pid ? '<span class="k-tag" style="background:#eef0fd;color:#424ea3;border-color:#c2caf5;">↳ 🧩 ' + esc(parentCard ? parentCard.title : '大卡片') + '</span>' : '';
         return '<div class="k-card ' + (isDone ? 'is-done ' : '') + (coverUrl ? 'has-cover' : '') + '" ' + bgStyle + ' onclick="openCardOverlay(\'' + esc(c.id) + '\', null, false)">' +
           (coverUrl ? '<div class="k-card-cover" style="background-image:url(\'' + esc(coverUrl) + '\');"></div>' : '') +
           '<div class="k-top"><div style="display:flex;gap:4px;flex-wrap:wrap;align-items:center;"><span class="k-tag">' + esc(c.subType || c.category) + '</span>' + parentTagHtml + '</div><span class="k-status ' + stClass + '">' + esc(c.status) + '</span></div>' +
@@ -1948,8 +2029,21 @@
       state.editingChecklist.splice(to, 0, moved);
       renderCkList();
     }
-    /* ========== 手机版：安全防重复自动保存 ========== */
+   /* ========== 手机版：实时本地暂存 + 离开/切后台立即同步 + 草稿恢复 ========== */
     let _mCloudTimer = null, _mAutoSaving = false, _mManualLock = false;
+    const DRAFT_NOTE_KEY = 'lavender_draft_note_v1';
+    const DRAFT_CARD_KEY = 'lavender_draft_card_v1';
+
+    function saveLocalDraft(kind, dataObj) {
+      try {
+        if (!dataObj) return;
+        localStorage.setItem(kind === 'note' ? DRAFT_NOTE_KEY : DRAFT_CARD_KEY, JSON.stringify(Object.assign({ savedTs: Date.now() }, dataObj)));
+      } catch (e) {}
+    }
+
+    function clearLocalDraft(kind) {
+      try { localStorage.removeItem(kind === 'note' ? DRAFT_NOTE_KEY : DRAFT_CARD_KEY); } catch (e) {}
+    }
 
     function buildNotePayloadFromUI() {
       const title = document.getElementById('mnTitle').value.trim();
@@ -1979,7 +2073,8 @@
 
     function buildCardPayloadFromUI() {
       const title = document.getElementById('mcTitle').value.trim();
-      if (!title) return null;
+      const content = serializeEditorContent('card');
+      if (!title && !content) return null;
       const ckStr = (state.editingProgMode === 'checklist' && state.editingChecklist.length) ? JSON.stringify(state.editingChecklist) : '';
       const curVal = Number(document.getElementById('mcCur').value) || 0;
       const tarRaw = document.getElementById('mcTar').value;
@@ -1992,26 +2087,45 @@
       const allLinks = state.editingLinks.slice();
       const coverUrl = document.getElementById('mcParentId').value ? '' : document.getElementById('mcCoverUrl').value.trim();
       if (coverUrl) allLinks.push({ type: '__cover', url: coverUrl });
+      const hpCb = document.getElementById('mcHideProg');
+      if (hpCb && hpCb.checked && !allLinks.some(function(x) { return x.type === '__hideProg'; })) {
+        allLinks.push({ type: '__hideProg' });
+      }
       const idEl = document.getElementById('mcId');
       let finalId = (idEl.value || '').trim();
       if (!finalId || finalId.indexOf('temp_') === 0) {
         finalId = 'c_' + Date.now();
         idEl.value = finalId;
       }
+      let parentId = (document.getElementById('mcParentId').value || '').trim();
+      if (parentId === finalId) parentId = '';
       return {
         id: finalId, pct: pct,
         payload: {
           id: finalId,
-          parentId: document.getElementById('mcParentId').value,
+          parentId: parentId,
           category: document.getElementById('mcCat').value,
           subType: document.getElementById('mcSubType').value.trim(),
-          title: title, status: document.getElementById('mcStatus').value,
+          title: title || '未命名卡片', status: document.getElementById('mcStatus').value,
           currentVal: curVal, targetVal: tarVal, unit: '%',
           startDate: document.getElementById('mcStart').value, dueDate: document.getElementById('mcDue').value,
           linkUrl: allLinks.length ? JSON.stringify(allLinks) : '',
-          note: serializeEditorContent('card'), color: state.editingCardColor || '', checklist: ckStr
+          note: content, color: state.editingCardColor || '', checklist: ckStr
         }
       };
+    }
+
+    function snapshotCurrentDraftNow() {
+      const noteOv = document.getElementById('mNoteOverlay');
+      if (noteOv && noteOv.classList.contains('show') && state.noteEditMode) {
+        const d = buildNotePayloadFromUI();
+        if (d) saveLocalDraft('note', d);
+      }
+      const cardOv = document.getElementById('mCardOverlay');
+      if (cardOv && cardOv.classList.contains('show') && state.cardEditMode) {
+        const d = buildCardPayloadFromUI();
+        if (d) saveLocalDraft('card', d);
+      }
     }
 
     function flashSaveBtn(btnId) {
@@ -2019,68 +2133,133 @@
       if (!btn) return;
       const orig = btn.textContent;
       btn.textContent = '✓ 已存';
-      setTimeout(function() { if (btn.textContent === '✓ 已存') btn.textContent = orig || '💾'; }, 1400);
+      setTimeout(function() { if (btn.textContent === '✓ 已存') btn.textContent = orig || '💾'; }, 1200);
     }
 
-    function silentAutoSaveMobile() {
-      if (_mAutoSaving || _mManualLock) return;
+    function silentAutoSaveMobile(forceFlush) {
+      if (_mManualLock && !forceFlush) return;
       const noteOpen = document.getElementById('mNoteOverlay').classList.contains('show') && state.noteEditMode;
       const cardOpen = document.getElementById('mCardOverlay').classList.contains('show') && state.cardEditMode;
       if (noteOpen) {
         const d = buildNotePayloadFromUI(); if (!d) return;
         const localNote = Object.assign({ updatedAt: '刚刚' }, d.payload);
-        const idx = state.notes.findIndex(function(x) { return x.id === d.id; });
+        const idx = state.notes.findIndex(function(x) { return String(x.id).trim() === d.id; });
         if (idx >= 0) state.notes[idx] = localNote; else state.notes.unshift(localNote);
         saveCache();
+        clearLocalDraft('note');
         if (!navigator.onLine) { queueOfflineOp({ type: 'saveNote', payload: d.payload }); flashSaveBtn('mnSaveBtn'); return; }
+        if (_mAutoSaving && !forceFlush) return;
         _mAutoSaving = true;
         google.script.run.withSuccessHandler(function(saved) {
           _mAutoSaving = false;
-          const i = state.notes.findIndex(function(x) { return x.id === d.id || x.id === saved.id; });
+          const i = state.notes.findIndex(function(x) { return String(x.id).trim() === d.id || String(x.id).trim() === String(saved.id).trim(); });
           if (i >= 0) state.notes[i] = saved;
           renderNotes(); if (d.cid) renderCardChildNotes(d.cid); saveCache(); flashSaveBtn('mnSaveBtn');
-        }).withFailureHandler(function() { _mAutoSaving = false; }).saveNote(d.payload);
+        }).withFailureHandler(function() {
+          _mAutoSaving = false;
+          queueOfflineOp({ type: 'saveNote', payload: d.payload });
+        }).saveNote(d.payload);
       } else if (cardOpen) {
         const d = buildCardPayloadFromUI(); if (!d) return;
         upsertLocalCard(Object.assign({ progress: d.pct, updatedAt: '刚刚' }, d.payload));
+        renderBoard();
         saveCache();
+        clearLocalDraft('card');
         if (!navigator.onLine) { queueOfflineOp({ type: 'saveCard', payload: d.payload }); flashSaveBtn('mcSaveBtn'); return; }
+        if (_mAutoSaving && !forceFlush) return;
         _mAutoSaving = true;
         google.script.run.withSuccessHandler(function(saved) {
           _mAutoSaving = false;
           if (saved && saved.id) upsertLocalCard(saved);
           renderBoard(); saveCache(); flashSaveBtn('mcSaveBtn');
-        }).withFailureHandler(function() { _mAutoSaving = false; }).saveCard(d.payload);
+        }).withFailureHandler(function() {
+          _mAutoSaving = false;
+          queueOfflineOp({ type: 'saveCard', payload: d.payload });
+        }).saveCard(d.payload);
       }
     }
 
     function scheduleMobileAutoSave(e) {
       const tid = e && e.target ? e.target.id : '';
-      if (tid === 'mcNewSub' || tid === 'mcNewCk' || tid === 'mcCardNoteSearchInp' || tid === 'mnLinkSearchInp') return;
+      if (tid === 'mcNewSub' || tid === 'mcNewCk' || tid === 'mcCardNoteSearchInp' || tid === 'mnLinkSearchInp' || tid === 'dipSearchInpM') return;
+      snapshotCurrentDraftNow();
       clearTimeout(_mCloudTimer);
-      _mCloudTimer = setTimeout(silentAutoSaveMobile, 4000);
+      _mCloudTimer = setTimeout(function() { silentAutoSaveMobile(false); }, 1200);
     }
 
     ['mNoteOverlay', 'mCardOverlay'].forEach(function(id) {
       const el = document.getElementById(id);
-      if (el) el.addEventListener('input', scheduleMobileAutoSave);
+      if (el) {
+        el.addEventListener('input', scheduleMobileAutoSave);
+        el.addEventListener('change', scheduleMobileAutoSave);
+        el.addEventListener('keyup', scheduleMobileAutoSave);
+      }
     });
+
+    // 切后台、锁屏、关闭页面时立刻落盘暂存并触发同步
+    document.addEventListener('visibilitychange', function() {
+      if (document.visibilityState === 'hidden') {
+        clearTimeout(_mCloudTimer);
+        snapshotCurrentDraftNow();
+        silentAutoSaveMobile(true);
+      }
+    });
+    window.addEventListener('pagehide', function() {
+      clearTimeout(_mCloudTimer);
+      snapshotCurrentDraftNow();
+      silentAutoSaveMobile(true);
+    });
+
+    // 恢复上次未正常退出时暂存的草稿
+    (function recoverPendingMobileDrafts() {
+      try {
+        const ndRaw = localStorage.getItem(DRAFT_NOTE_KEY);
+        if (ndRaw) {
+          const nd = JSON.parse(ndRaw);
+          if (nd && nd.payload && nd.id) {
+            const idx = state.notes.findIndex(function(x) { return String(x.id).trim() === String(nd.id).trim(); });
+            if (idx >= 0) state.notes[idx] = Object.assign({}, state.notes[idx], nd.payload);
+            else state.notes.unshift(Object.assign({ updatedAt: '草稿恢复' }, nd.payload));
+            queueOfflineOp({ type: 'saveNote', payload: nd.payload });
+            clearLocalDraft('note');
+            renderNotes();
+            saveCache();
+          }
+        }
+        const cdRaw = localStorage.getItem(DRAFT_CARD_KEY);
+        if (cdRaw) {
+          const cd = JSON.parse(cdRaw);
+          if (cd && cd.payload && cd.id) {
+            upsertLocalCard(Object.assign({ progress: cd.pct || 0, updatedAt: '草稿恢复' }, cd.payload));
+            queueOfflineOp({ type: 'saveCard', payload: cd.payload });
+            clearLocalDraft('card');
+            renderBoard();
+            saveCache();
+          }
+        }
+      } catch (e) {}
+    })();
 
     const _origCloseOverlay_as = closeOverlay;
     closeOverlay = function(id) {
-      if (id === 'mCardOverlay' || id === 'mNoteOverlay') clearTimeout(_mCloudTimer);
+      if (id === 'mCardOverlay' || id === 'mNoteOverlay') {
+        clearTimeout(_mCloudTimer);
+        snapshotCurrentDraftNow();
+        silentAutoSaveMobile(true);
+      }
       _origCloseOverlay_as(id);
     };
 
     const _origSubmitNote_as = submitNote;
-    submitNote = function() { clearTimeout(_mCloudTimer); _origSubmitNote_as(); };
+    submitNote = function() { clearTimeout(_mCloudTimer); clearLocalDraft('note'); _origSubmitNote_as(); };
 
     const _origSubmitCard_as = submitCard;
     submitCard = function() {
       clearTimeout(_mCloudTimer);
+      clearLocalDraft('card');
       if (_mManualLock) return;
       _mManualLock = true;
-      setTimeout(function() { _mManualLock = false; }, 1000);
+      setTimeout(function() { _mManualLock = false; }, 800);
       _origSubmitCard_as();
     };
 
@@ -4122,45 +4301,245 @@
         });
       }
 
+      const PDFJS_VER = '3.11.174';
+      const PDFJS_LIB_URL = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/' + PDFJS_VER + '/pdf.min.js';
+      const PDFJS_WORKER_URL = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/' + PDFJS_VER + '/pdf.worker.min.js';
+      const PDFJS_CACHE = 'lavender-pdfjs-v1';
+
+      async function getCachedScriptBlobUrl(url) {
+        try {
+          if ('caches' in window) {
+            const cache = await caches.open(PDFJS_CACHE);
+            let resp = await cache.match(url);
+            if (!resp && navigator.onLine) {
+              resp = await fetch(url, { mode: 'cors' });
+              if (resp && resp.ok) await cache.put(url, resp.clone());
+            }
+            if (resp) {
+              const code = await resp.text();
+              return URL.createObjectURL(new Blob([code], { type: 'application/javascript' }));
+            }
+          }
+        } catch (e) {}
+        return url;
+      }
+
+      async function ensurePdfJsLoaded() {
+        if (window.pdfjsLib && window.pdfjsLib.getDocument) return window.pdfjsLib;
+        const libSrc = await getCachedScriptBlobUrl(PDFJS_LIB_URL);
+        const workerSrc = await getCachedScriptBlobUrl(PDFJS_WORKER_URL);
+        await new Promise(function(resolve, reject) {
+          const s = document.createElement('script');
+          s.src = libSrc;
+          s.onload = resolve;
+          s.onerror = reject;
+          document.head.appendChild(s);
+        });
+        if (window.pdfjsLib) {
+          window.pdfjsLib.GlobalWorkerOptions.workerSrc = workerSrc;
+        }
+        return window.pdfjsLib;
+      }
+
+      // 页面空闲或在线时悄悄把 PDF.js 缓存进本地，保证完全断网也能渲染
+      if (navigator.onLine) {
+        setTimeout(function() { ensurePdfJsLoaded().catch(function() {}); }, 2500);
+      }
+
       let _currentBlobUrl = '';
-      function openOfflineBlobViewer(title, blob) {
+      let _activePdfDoc = null;
+      let _pdfScale = 1.0;
+      let _pdfObserver = null;
+
+      function getOfflineReadPosMap() {
+        try { return JSON.parse(localStorage.getItem('lavender_offline_pos_v1') || '{}'); } catch (e) { return {}; }
+      }
+      function saveOfflineReadPos(title, scrollTop) {
+        try {
+          const m = getOfflineReadPosMap();
+          m[title] = scrollTop;
+          localStorage.setItem('lavender_offline_pos_v1', JSON.stringify(m));
+        } catch (e) {}
+      }
+
+      async function renderPdfPagesInApp(pdfDoc, title, restoreScroll) {
+        const container = document.getElementById('opvPagesWrap');
+        const pageInfo = document.getElementById('opvPageInfo');
+        const scroller = document.getElementById('opvScroller');
+        if (!container || !scroller) return;
+        if (_pdfObserver) { _pdfObserver.disconnect(); _pdfObserver = null; }
+        container.innerHTML = '';
+
+        const total = pdfDoc.numPages;
+        if (pageInfo) pageInfo.textContent = '1 / ' + total + ' 页';
+
+        const firstPage = await pdfDoc.getPage(1);
+        const baseVp = firstPage.getViewport({ scale: 1 });
+        const availW = Math.max(260, scroller.clientWidth - 20);
+        const fitScale = (availW / baseVp.width) * _pdfScale;
+
+        const slots = [];
+        for (let p = 1; p <= total; p++) {
+          const slot = document.createElement('div');
+          slot.dataset.pageNum = String(p);
+          slot.dataset.rendered = '0';
+          slot.style.cssText = 'width:' + Math.round(baseVp.width * fitScale) + 'px;min-height:' + Math.round(baseVp.height * fitScale) + 'px;background:#fff;margin:0 auto 10px;box-shadow:0 2px 8px rgba(40,48,100,0.12);border-radius:4px;display:flex;align-items:center;justify-content:center;color:#9aa0b8;font-size:12px;overflow:hidden;';
+          slot.textContent = '第 ' + p + ' 页…';
+          container.appendChild(slot);
+          slots.push(slot);
+        }
+
+        async function drawSlot(slot) {
+          if (!slot || slot.dataset.rendered === '1' || _activePdfDoc !== pdfDoc) return;
+          slot.dataset.rendered = '1';
+          const pageNum = Number(slot.dataset.pageNum);
+          try {
+            const page = await pdfDoc.getPage(pageNum);
+            const vp0 = page.getViewport({ scale: 1 });
+            const scale = (availW / vp0.width) * _pdfScale;
+            const vp = page.getViewport({ scale: scale });
+            const dpr = Math.min(2, window.devicePixelRatio || 1);
+            const canvas = document.createElement('canvas');
+            canvas.width = Math.floor(vp.width * dpr);
+            canvas.height = Math.floor(vp.height * dpr);
+            canvas.style.width = Math.floor(vp.width) + 'px';
+            canvas.style.height = Math.floor(vp.height) + 'px';
+            slot.style.width = Math.floor(vp.width) + 'px';
+            slot.style.minHeight = Math.floor(vp.height) + 'px';
+            slot.textContent = '';
+            slot.appendChild(canvas);
+            const ctx = canvas.getContext('2d');
+            ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+            await page.render({ canvasContext: ctx, viewport: vp }).promise;
+          } catch (e) {
+            slot.dataset.rendered = '0';
+          }
+        }
+
+        // 优先渲染前 3 页，其余页面随滚动懒加载，大文件秒开不卡顿
+        for (let i = 0; i < Math.min(3, slots.length); i++) {
+          await drawSlot(slots[i]);
+        }
+
+        _pdfObserver = new IntersectionObserver(function(entries) {
+          entries.forEach(function(ent) {
+            if (ent.isIntersecting) {
+              drawSlot(ent.target);
+              const pn = ent.target.dataset.pageNum;
+              if (pn && pageInfo) pageInfo.textContent = pn + ' / ' + total + ' 页';
+            }
+          });
+        }, { root: scroller, rootMargin: '450px 0px' });
+        slots.forEach(function(s) { _pdfObserver.observe(s); });
+
+        if (restoreScroll) {
+          const savedTop = getOfflineReadPosMap()[title];
+          if (savedTop) setTimeout(function() { scroller.scrollTop = savedTop; }, 60);
+        }
+      }
+
+      async function openOfflineBlobViewer(title, blob) {
         if (_currentBlobUrl) {
           try { URL.revokeObjectURL(_currentBlobUrl); } catch (e) {}
           _currentBlobUrl = '';
         }
-        const typedBlob = blob.type ? blob : new Blob([blob], { type: 'application/pdf' });
+        _pdfScale = 1.0;
+        const headBytes = await blob.slice(0, 8).text().catch(function() { return ''; });
+        const isPdf = (blob.type && blob.type.indexOf('pdf') >= 0) || headBytes.indexOf('%PDF-') === 0;
+        const typedBlob = blob.type ? blob : new Blob([blob], { type: isPdf ? 'application/pdf' : 'application/octet-stream' });
         _currentBlobUrl = URL.createObjectURL(typedBlob);
+
         let overlay = document.getElementById('offlinePdfViewerOverlay');
         if (!overlay) {
           overlay = document.createElement('div');
           overlay.id = 'offlinePdfViewerOverlay';
-          overlay.style.cssText = 'position:fixed;inset:0;z-index:100000;background:#fff;display:flex;flex-direction:column;';
+          overlay.style.cssText = 'position:fixed;inset:0;z-index:100000;background:#eef0f8;display:flex;flex-direction:column;';
           overlay.innerHTML =
-            '<div style="display:flex;align-items:center;gap:8px;padding:10px 12px;background:#edeafa;border-bottom:1px solid #dfe3f4;">' +
-              '<span id="opvTitle" style="flex:1;font-size:13.5px;font-weight:700;color:#363e75;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"></span>' +
-              '<button type="button" id="opvCloseBtn" style="padding:5px 11px;font-size:12.5px;border-radius:7px;border:none;background:#5b68c4;color:#fff;font-weight:700;">✕ 关闭</button>' +
+            '<div style="display:flex;align-items:center;gap:6px;padding:8px 10px;background:#edeafa;border-bottom:1px solid #dfe3f4;flex-shrink:0;">' +
+              '<button type="button" id="opvCloseBtn" style="padding:5px 10px;font-size:12.5px;border-radius:7px;border:1px solid #bcc5e8;background:#fff;color:#363e75;font-weight:700;">← 返回</button>' +
+              '<span id="opvTitle" style="flex:1;font-size:13px;font-weight:700;color:#363e75;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"></span>' +
+              '<a id="opvDirectOpenBtn" target="_blank" rel="noopener" title="外部打开" style="padding:4px 8px;font-size:12px;border-radius:7px;border:1px solid #bcc5e8;background:#fff;color:#424ea3;text-decoration:none;font-weight:700;">↗</a>' +
             '</div>' +
-            '<div style="padding:10px 12px;background:#f7f8fd;border-bottom:1px solid #dfe3f4;display:flex;align-items:center;justify-content:space-between;gap:8px;">' +
-              '<span id="opvSizeInfo" style="font-size:12px;color:#656b8a;">已从手机本地加载</span>' +
-              '<a id="opvDirectOpenBtn" target="_blank" rel="noopener" style="padding:7px 14px;font-size:13px;border-radius:8px;background:#5b68c4;color:#fff;text-decoration:none;font-weight:700;">📖 全屏打开阅读</a>' +
+            '<div id="opvToolBar" style="padding:6px 10px;background:#f7f8fd;border-bottom:1px solid #dfe3f4;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-shrink:0;">' +
+              '<span id="opvPageInfo" style="font-size:12px;font-weight:700;color:#424ea3;">加载中…</span>' +
+              '<div style="display:flex;align-items:center;gap:6px;">' +
+                '<button type="button" id="opvZoomOutBtn" style="padding:2px 9px;font-size:13px;border-radius:6px;border:1px solid #cbd2ee;background:#fff;color:#363e75;font-weight:700;">A-</button>' +
+                '<button type="button" id="opvZoomResetBtn" style="padding:2px 8px;font-size:11.5px;border-radius:6px;border:1px solid #cbd2ee;background:#fff;color:#656b8a;">100%</button>' +
+                '<button type="button" id="opvZoomInBtn" style="padding:2px 9px;font-size:13px;border-radius:6px;border:1px solid #cbd2ee;background:#fff;color:#363e75;font-weight:700;">A+</button>' +
+              '</div>' +
             '</div>' +
-            '<iframe id="opvFrame" style="flex:1;width:100%;border:none;background:#f4f5fa;"></iframe>';
+            '<div id="opvScroller" style="flex:1;overflow:auto;-webkit-overflow-scrolling:touch;padding:10px;">' +
+              '<div id="opvPagesWrap"></div>' +
+            '</div>';
           document.body.appendChild(overlay);
+
           document.getElementById('opvCloseBtn').onclick = function() {
+            const sc = document.getElementById('opvScroller');
+            const curTitle = overlay.dataset.bookTitle || '';
+            if (sc && curTitle) saveOfflineReadPos(curTitle, sc.scrollTop);
+            if (_pdfObserver) { _pdfObserver.disconnect(); _pdfObserver = null; }
+            _activePdfDoc = null;
+            document.getElementById('opvPagesWrap').innerHTML = '';
             overlay.style.display = 'none';
-            document.getElementById('opvFrame').src = 'about:blank';
             if (_currentBlobUrl) {
               try { URL.revokeObjectURL(_currentBlobUrl); } catch (e) {}
               _currentBlobUrl = '';
             }
           };
+          document.getElementById('opvZoomOutBtn').onclick = function() {
+            if (!_activePdfDoc) return;
+            _pdfScale = Math.max(0.7, Number((_pdfScale - 0.2).toFixed(2)));
+            document.getElementById('opvZoomResetBtn').textContent = Math.round(_pdfScale * 100) + '%';
+            renderPdfPagesInApp(_activePdfDoc, overlay.dataset.bookTitle || '', false);
+          };
+          document.getElementById('opvZoomResetBtn').onclick = function() {
+            if (!_activePdfDoc) return;
+            _pdfScale = 1.0;
+            this.textContent = '100%';
+            renderPdfPagesInApp(_activePdfDoc, overlay.dataset.bookTitle || '', false);
+          };
+          document.getElementById('opvZoomInBtn').onclick = function() {
+            if (!_activePdfDoc) return;
+            _pdfScale = Math.min(2.2, Number((_pdfScale + 0.2).toFixed(2)));
+            document.getElementById('opvZoomResetBtn').textContent = Math.round(_pdfScale * 100) + '%';
+            renderPdfPagesInApp(_activePdfDoc, overlay.dataset.bookTitle || '', false);
+          };
         }
+
+        overlay.dataset.bookTitle = title || '';
         document.getElementById('opvTitle').textContent = '📖 ' + (title || '离线阅读');
-        const mb = (typedBlob.size / 1048576).toFixed(1);
-        document.getElementById('opvSizeInfo').textContent = '已离线缓存（' + mb + ' MB）· 若下方空白请点右侧按钮';
         document.getElementById('opvDirectOpenBtn').href = _currentBlobUrl;
-        document.getElementById('opvFrame').src = _currentBlobUrl;
+        document.getElementById('opvZoomResetBtn').textContent = '100%';
+        const wrap = document.getElementById('opvPagesWrap');
+        wrap.innerHTML = '<div class="empty-msg">📖 正在打开离线书籍…</div>';
         overlay.style.display = 'flex';
+
+        if (!isPdf) {
+          document.getElementById('opvToolBar').style.display = 'none';
+          if (typedBlob.type && typedBlob.type.indexOf('image/') === 0) {
+            wrap.innerHTML = '<img src="' + _currentBlobUrl + '" style="max-width:100%;height:auto;display:block;margin:0 auto;border-radius:8px;">';
+          } else {
+            const txt = await typedBlob.text();
+            wrap.innerHTML = '<div style="background:#fff;padding:14px;border-radius:10px;font-size:15px;line-height:1.85;white-space:pre-wrap;">' + esc(txt) + '</div>';
+          }
+          return;
+        }
+
+        document.getElementById('opvToolBar').style.display = 'flex';
+        try {
+          const lib = await ensurePdfJsLoaded();
+          if (!lib) throw new Error('PDF 引擎未就绪');
+          const buf = await typedBlob.arrayBuffer();
+          const pdfDoc = await lib.getDocument({ data: buf }).promise;
+          _activePdfDoc = pdfDoc;
+          await renderPdfPagesInApp(pdfDoc, title || '', true);
+        } catch (err) {
+          document.getElementById('opvPageInfo').textContent = '离线阅读';
+          wrap.innerHTML =
+            '<div style="background:#fff;padding:18px;border-radius:12px;text-align:center;color:#424ea3;font-size:13.5px;line-height:1.7;">' +
+              '首次启用内置阅读器需联网加载一次组件（已缓存书籍完整保存在本地）。<br>你也可以先点右上角 <b>↗</b> 直接阅读。' +
+            '</div>';
+        }
       }
 
       const _origOpenPreview_ob = window.openPreview;
