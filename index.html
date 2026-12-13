@@ -983,32 +983,11 @@
     if (state.showSubCardsOnBoard === undefined) state.showSubCardsOnBoard = false;
     if (state.activeParentCardId === undefined) state.activeParentCardId = '';
 
-    function ensureBoardSubToggleBtnM(subCount) {
-      const cat = state.activeBoard;
+    function cleanTopBarSubBtnM() {
+      const oldBtn = document.getElementById('mToggleSubCardsBtn');
+      if (oldBtn) oldBtn.remove();
       const bar = document.getElementById('mBoardTopBar');
-      if (!bar || cat === '知识库' || cat === '笔记书架') return;
-      bar.style.flexWrap = 'wrap';
-      bar.style.gap = '5px';
-
-      let btn = document.getElementById('mToggleSubCardsBtn');
-      if (!btn) {
-        btn = document.createElement('button');
-        btn.type = 'button';
-        btn.id = 'mToggleSubCardsBtn';
-        btn.className = 'btn-ghost';
-        btn.style.cssText = 'padding:4px 9px;font-size:12px;cursor:pointer;position:relative;z-index:5;';
-        bar.insertBefore(btn, bar.firstChild);
-      }
-      btn.onclick = function(e) {
-        if (e) { e.preventDefault(); e.stopPropagation(); }
-        window.toggleBoardSubCardsM();
-      };
-      const cntTxt = (typeof subCount === 'number' && subCount > 0) ? (' ' + subCount) : '';
-      btn.textContent = (state.showSubCardsOnBoard ? '🧩 含子卡' : '🧩 仅大卡') + cntTxt;
-      btn.style.background = state.showSubCardsOnBoard ? '#eef0fc' : '#ffffff';
-      btn.style.color = state.showSubCardsOnBoard ? '#424ea3' : '#656b8a';
-      btn.style.fontWeight = state.showSubCardsOnBoard ? '700' : '600';
-      btn.style.borderColor = state.showSubCardsOnBoard ? '#bfc7f0' : 'var(--lav-mist)';
+      if (bar) bar.style.flexWrap = 'nowrap';
     }
 
     window.toggleBoardSubCardsM = function() {
@@ -1040,7 +1019,7 @@
       else if (cat === '笔记书架') bar.innerHTML = '<button type="button" class="btn-primary" style="padding:4px 10px;font-size:12px;" onclick="createShelfNote()">+ 笔记</button>';
       else {
         bar.innerHTML = '<button type="button" class="btn-primary" style="padding:4px 10px;font-size:12px;" onclick="openCardOverlay(null, null, true)">+ 卡片</button>';
-        ensureBoardSubToggleBtnM();
+        if (typeof injectBoardNoteBtnM === 'function') injectBoardNoteBtnM();
       }
       renderBoard();
     }
@@ -1090,6 +1069,8 @@
         body.innerHTML = sHtml; return;
       }
 
+      cleanTopBarSubBtnM();
+
       const links = state.quickLinks.filter(function(l) { return l.category === cat; });
       const bigCardsInCat = state.cards.filter(function(c) {
         return !String(c.parentId || '').trim() && c.category === cat;
@@ -1100,8 +1081,6 @@
         const parent = state.cards.find(function(p) { return String(p.id || '').trim() === pid; });
         return parent ? (parent.category === cat) : (c.category === cat);
       });
-
-      ensureBoardSubToggleBtnM(subCardsInCat.length);
 
       const parentsWithSubs = bigCardsInCat.filter(function(p) {
         const pid = String(p.id || '').trim();
@@ -1118,10 +1097,6 @@
         state.activeSubTag = '';
       }
 
-      // 筛选逻辑：
-      // 1. 未开「含子卡」 -> 只看大卡
-      // 2. 开了「含子卡」且选中「大卡」 -> 看大卡
-      // 3. 开了「含子卡」且选中「大卡的名字」 -> 看该大卡下的小卡（可再叠加下方标签筛选）
       let pool = [];
       if (!state.showSubCardsOnBoard || !state.activeParentCardId) {
         pool = bigCardsInCat;
@@ -1140,24 +1115,32 @@
         html += '<div class="quick-links-bar"><span style="font-size:11.5px;font-weight:700;color:#644094;">⚡</span>' + links.map(function(l) { return '<a class="ql-chip" style="background:' + esc(l.color || '#fff') + ';" href="javascript:void(0)" onclick="openQuickLink(\'' + esc(l.url) + '\',\'' + esc(l.title) + '\')">' + esc(l.title) + '</a>'; }).join('') + '</div>';
       }
 
+      // 放在看板内容区顶部：触控区域宽大，不会被顶栏裁切遮挡
+      const subCntTxt = subCardsInCat.length > 0 ? (' ' + subCardsInCat.length) : '';
+      html += '<div id="mSubModeBar" class="h-scroll-bar" style="margin-bottom:6px;align-items:center;">' +
+        '<button type="button" class="pill-btn ' + (state.showSubCardsOnBoard ? 'active' : '') + '" style="padding:5px 12px;font-size:12.5px;font-weight:700;" onclick="window.toggleBoardSubCardsM()">' +
+          (state.showSubCardsOnBoard ? ('🧩 含子卡' + subCntTxt) : ('🧩 仅大卡' + subCntTxt)) +
+        '</button>' +
+      '</div>';
+
       // 按了「含子卡」后，上方出现多一排：「大卡」「大卡的名字」
       if (state.showSubCardsOnBoard) {
-        html += '<div id="mParentFilterBar" class="h-scroll-bar" style="margin-bottom:5px;">' +
-          '<button type="button" class="pill-btn ' + (!state.activeParentCardId ? 'active' : '') + '" data-pid="" onclick="selectBoardParentCardM(this.dataset.pid)">大卡</button>' +
+        html += '<div id="mParentFilterBar" class="h-scroll-bar" style="margin-bottom:6px;">' +
+          '<button type="button" class="pill-btn ' + (!state.activeParentCardId ? 'active' : '') + '" data-pid="" onclick="window.selectBoardParentCardM(this.dataset.pid)">大卡</button>' +
           parentsWithSubs.map(function(p) {
             const pid = String(p.id || '').trim();
             const isAct = state.activeParentCardId === pid;
-            return '<button type="button" class="pill-btn ' + (isAct ? 'active' : '') + '" data-pid="' + esc(pid) + '" onclick="selectBoardParentCardM(this.dataset.pid)">' + esc(p.title || '未命名大卡') + '</button>';
+            return '<button type="button" class="pill-btn ' + (isAct ? 'active' : '') + '" data-pid="' + esc(pid) + '" onclick="window.selectBoardParentCardM(this.dataset.pid)">' + esc(p.title || '未命名大卡') + '</button>';
           }).join('') +
         '</div>';
       }
 
       // 标签栏保持不变，点「大卡的名字」后再点标签可筛选含该标签的小卡
       if (subTags.length) {
-        html += '<div id="mTagFilterBar" class="h-scroll-bar">' +
-          '<button type="button" class="pill-btn ' + (!state.activeSubTag ? 'active' : '') + '" data-tag="" onclick="selectBoardSubTagM(this.dataset.tag)">全部</button>' +
+        html += '<div id="mTagFilterBar" class="h-scroll-bar" style="margin-bottom:8px;">' +
+          '<button type="button" class="pill-btn ' + (!state.activeSubTag ? 'active' : '') + '" data-tag="" onclick="window.selectBoardSubTagM(this.dataset.tag)">全部</button>' +
           subTags.map(function(t) {
-            return '<button type="button" class="pill-btn ' + (state.activeSubTag === t ? 'active' : '') + '" data-tag="' + esc(t) + '" onclick="selectBoardSubTagM(this.dataset.tag)">' + esc(t) + '</button>';
+            return '<button type="button" class="pill-btn ' + (state.activeSubTag === t ? 'active' : '') + '" data-tag="' + esc(t) + '" onclick="window.selectBoardSubTagM(this.dataset.tag)">' + esc(t) + '</button>';
           }).join('') +
         '</div>';
       }
