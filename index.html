@@ -340,6 +340,26 @@
     .offline-reader { flex: 1; overflow-y: auto; padding: 14px; background: #fff; font-size: 15px; line-height: 1.8; white-space: pre-wrap; display: none; }
     .doc-text-editor { flex: 1; width: 100%; padding: 14px; border: none; background: #fff; font-size: 15px; line-height: 1.8; color: var(--text-main); outline: none; resize: none; display: none; }
     .empty-msg { text-align: center; padding: 24px 10px; color: var(--text-muted); font-size: 13px; }
+  /* 修复粘贴笔记时列表（圆点/序号）前空格过大的问题 */
+  .article-editor ul, .article-editor ol {
+    margin: 3px 0 4px 0 !important;
+    padding-left: 1.35em !important;
+  }
+  .article-editor ul ul, .article-editor ol ol, .article-editor ul ol, .article-editor ol ul {
+    margin: 2px 0 2px 0 !important;
+    padding-left: 1.35em !important;
+  }
+  .article-editor li {
+    margin: 2px 0 !important;
+    padding-left: 0.15em !important;
+    text-indent: 0 !important;
+  }
+  .article-editor li > p, .article-editor li > div {
+    margin: 0 !important;
+    padding-left: 0 !important;
+    text-indent: 0 !important;
+    display: inline;
+  }
   </style>
 </head>
 <body>
@@ -5057,6 +5077,229 @@
           return _origLoadAll_guard.apply(this, arguments);
         };
       }
+    })();
+    /* ========== 手机版：粘贴清理列表多余空格 + 仅大卡/含子卡与大卡筛选排 ========== */
+    document.addEventListener('paste', function(e) {
+      const ed = e.target && e.target.closest ? e.target.closest('.article-editor') : null;
+      if (!ed) return;
+      setTimeout(function() {
+        ed.querySelectorAll('ul, ol, li').forEach(function(el) {
+          el.style.marginLeft = '';
+          el.style.paddingLeft = '';
+          el.style.textIndent = '';
+        });
+        ed.querySelectorAll('p, div, span').forEach(function(el) {
+          if (el.closest('li')) {
+            el.style.marginLeft = '';
+            el.style.paddingLeft = '';
+            el.style.textIndent = '';
+          } else if (el.style.textIndent && parseFloat(el.style.textIndent) < 0) {
+            el.style.textIndent = '0px';
+            if (el.style.marginLeft) el.style.marginLeft = '1.35em';
+          }
+        });
+      }, 10);
+    });
+
+    (function setupMobileSubCardFilterFinal() {
+      if (state.showSubCardsOnBoard === undefined) state.showSubCardsOnBoard = false;
+      if (state.activeParentCardId === undefined) state.activeParentCardId = '';
+
+      window.toggleBoardSubCardsM = function() {
+        state.showSubCardsOnBoard = !state.showSubCardsOnBoard;
+        if (!state.showSubCardsOnBoard) state.activeParentCardId = '';
+        renderBoard();
+      };
+
+      window.selectBoardParentCardM = function(pid) {
+        const clean = String(pid || '').trim();
+        state.activeParentCardId = (state.activeParentCardId === clean) ? '' : clean;
+        renderBoard();
+      };
+
+      window.selectBoardSubTagM = function(tag) {
+        const clean = String(tag || '').trim();
+        state.activeSubTag = (state.activeSubTag === clean) ? '' : clean;
+        renderBoard();
+      };
+
+      const _origRenderBoard_subFinal = window.renderBoard;
+      window.renderBoard = function() {
+        const cat = state.activeBoard;
+        const body = document.getElementById('mBoardBody');
+        if (!body || cat === '知识库' || cat === '笔记书架') {
+          if (typeof _origRenderBoard_subFinal === 'function') _origRenderBoard_subFinal.apply(this, arguments);
+          return;
+        }
+
+        const realCards = state.cards || [];
+        const bigCardsInCat = realCards.filter(function(c) {
+          return !String(c.parentId || '').trim() && c.category === cat;
+        });
+        const subCardsInCat = realCards.filter(function(c) {
+          const pid = String(c.parentId || '').trim();
+          if (!pid) return false;
+          const parent = realCards.find(function(p) { return String(p.id || '').trim() === pid; });
+          return parent ? (parent.category === cat) : (c.category === cat);
+        });
+
+        const parentsWithSubs = bigCardsInCat.filter(function(p) {
+          const pid = String(p.id || '').trim();
+          return subCardsInCat.some(function(sc) { return String(sc.parentId || '').trim() === pid; });
+        });
+        if (state.activeParentCardId && !parentsWithSubs.some(function(p) { return String(p.id || '').trim() === state.activeParentCardId; })) {
+          state.activeParentCardId = '';
+        }
+
+        // 标签栏保持不变（包含当前板块下大卡与子卡的所有标签）
+        const tagSource = state.showSubCardsOnBoard ? bigCardsInCat.concat(subCardsInCat) : bigCardsInCat;
+        const allTagsInCat = [...new Set(tagSource.map(function(c) { return (c.subType || '').trim(); }).filter(Boolean))];
+        if (state.activeSubTag && allTagsInCat.indexOf(state.activeSubTag) === -1) {
+          state.activeSubTag = '';
+        }
+
+        const showingSubs = !!(state.showSubCardsOnBoard && state.activeParentCardId);
+        if (showingSubs) {
+          const targetPid = state.activeParentCardId;
+          const tempCards = realCards.map(function(c) {
+            const pid = String(c.parentId || '').trim();
+            if (pid === targetPid) {
+              return Object.assign({}, c, { parentId: '', category: cat });
+            }
+            return Object.assign({}, c, { category: '__HIDDEN_CAT__' });
+          });
+          state.cards = tempCards;
+          try {
+            _origRenderBoard_subFinal.apply(this, arguments);
+          } finally {
+            state.cards = realCards;
+          }
+        } else {
+          _origRenderBoard_subFinal.apply(this, arguments);
+        }
+
+        // 移除原有局部标签栏，统一由下方的 3 排筛选栏接管
+        body.querySelectorAll('.h-scroll-bar').forEach(function(el) { el.remove(); });
+        const oldWrap = document.getElementById('mSubFilterFinalWrap');
+        if (oldWrap) oldWrap.remove();
+
+        const wrap = document.createElement('div');
+        wrap.id = 'mSubFilterFinalWrap';
+        wrap.style.cssText = 'display:flex;flex-direction:column;gap:6px;margin-bottom:8px;';
+
+        // 第 1 排：仅大卡 / 含子卡 切换按钮
+        const row1 = document.createElement('div');
+        row1.className = 'h-scroll-bar';
+        row1.style.margin = '0';
+        const cntTxt = subCardsInCat.length > 0 ? (' ' + subCardsInCat.length) : '';
+        const toggleBtn = document.createElement('button');
+        toggleBtn.type = 'button';
+        toggleBtn.className = 'pill-btn' + (state.showSubCardsOnBoard ? ' active' : '');
+        toggleBtn.style.cssText = 'padding:5px 12px;font-size:12.5px;font-weight:700;';
+        toggleBtn.textContent = (state.showSubCardsOnBoard ? '🧩 含子卡' : '🧩 仅大卡') + cntTxt;
+        toggleBtn.onclick = function(e) {
+          e.preventDefault();
+          e.stopPropagation();
+          window.toggleBoardSubCardsM();
+        };
+        row1.appendChild(toggleBtn);
+        wrap.appendChild(row1);
+
+        // 第 2 排：按了「含子卡」后，出现「大卡」「大卡的名字」
+        if (state.showSubCardsOnBoard) {
+          const row2 = document.createElement('div');
+          row2.className = 'h-scroll-bar';
+          row2.style.margin = '0';
+
+          const bigBtn = document.createElement('button');
+          bigBtn.type = 'button';
+          bigBtn.className = 'pill-btn' + (!state.activeParentCardId ? ' active' : '');
+          bigBtn.textContent = '大卡';
+          bigBtn.onclick = function(e) {
+            e.preventDefault();
+            e.stopPropagation();
+            window.selectBoardParentCardM('');
+          };
+          row2.appendChild(bigBtn);
+
+          parentsWithSubs.forEach(function(p) {
+            const pid = String(p.id || '').trim();
+            const pBtn = document.createElement('button');
+            pBtn.type = 'button';
+            pBtn.className = 'pill-btn' + (state.activeParentCardId === pid ? ' active' : '');
+            pBtn.textContent = p.title || '未命名大卡';
+            pBtn.onclick = function(e) {
+              e.preventDefault();
+              e.stopPropagation();
+              window.selectBoardParentCardM(pid);
+            };
+            row2.appendChild(pBtn);
+          });
+          wrap.appendChild(row2);
+        }
+
+        // 第 3 排：标签栏保持不变，点「大卡的名字」后再点标签可筛选含该标签的小卡
+        if (allTagsInCat.length > 0) {
+          const row3 = document.createElement('div');
+          row3.className = 'h-scroll-bar';
+          row3.style.margin = '0';
+
+          const allBtn = document.createElement('button');
+          allBtn.type = 'button';
+          allBtn.className = 'pill-btn' + (!state.activeSubTag ? ' active' : '');
+          allBtn.textContent = '全部';
+          allBtn.onclick = function(e) {
+            e.preventDefault();
+            e.stopPropagation();
+            window.selectBoardSubTagM('');
+          };
+          row3.appendChild(allBtn);
+
+          allTagsInCat.forEach(function(t) {
+            const tBtn = document.createElement('button');
+            tBtn.type = 'button';
+            tBtn.className = 'pill-btn' + (state.activeSubTag === t ? ' active' : '');
+            tBtn.textContent = t;
+            tBtn.onclick = function(e) {
+              e.preventDefault();
+              e.stopPropagation();
+              window.selectBoardSubTagM(t);
+            };
+            row3.appendChild(tBtn);
+          });
+          wrap.appendChild(row3);
+        }
+
+        const qlBar = body.querySelector('.quick-links-bar');
+        if (qlBar && qlBar.nextSibling) {
+          body.insertBefore(wrap, qlBar.nextSibling);
+        } else if (qlBar) {
+          body.appendChild(wrap);
+        } else {
+          body.insertBefore(wrap, body.firstChild);
+        }
+
+        // 若当前正在展示某张大卡下的小卡，给每张小卡补上「↳ 🧩 大卡片名字」徽章与左边框
+        if (showingSubs) {
+          const parentObj = realCards.find(function(p) { return String(p.id || '').trim() === state.activeParentCardId; });
+          const parentName = parentObj ? (parentObj.title || '大卡片') : '大卡片';
+          body.querySelectorAll('.k-card').forEach(function(cardEl) {
+            cardEl.style.borderLeft = '3.5px solid #8c98d6';
+            const topLeft = cardEl.querySelector('.k-top > div');
+            if (topLeft && !topLeft.querySelector('.m-parent-badge')) {
+              const badge = document.createElement('span');
+              badge.className = 'k-tag m-parent-badge';
+              badge.style.cssText = 'background:#eef0fd;color:#424ea3;border-color:#c2caf5;';
+              badge.textContent = '↳ 🧩 ' + parentName;
+              topLeft.appendChild(badge);
+            }
+          });
+        }
+      };
+
+      setTimeout(function() {
+        if (typeof window.renderBoard === 'function') window.renderBoard();
+      }, 300);
     })();
   </script>
 </body>
