@@ -360,6 +360,21 @@
     text-indent: 0 !important;
     display: inline;
   }
+  /* 手机版：卡片内笔记区统一为笔记本样式，格式栏常驻吸顶 */
+  #mCardOverlay .mc-sticky-tools {
+    position: sticky;
+    top: 0;
+    z-index: 14;
+    background: inherit;
+    padding-top: 4px;
+  }
+  #mCardOverlay .article-editor,
+  #mCardOverlay .wf-ed-wrap {
+    height: calc(100dvh - 235px) !important;
+    min-height: 240px !important;
+    max-height: calc(100dvh - 235px) !important;
+    overflow-y: auto !important;
+  }
   </style>
 </head>
 <body>
@@ -5433,6 +5448,42 @@
       setTimeout(function() {
         if (typeof window.renderBoard === 'function') window.renderBoard();
       }, 250);
+    })();
+    /* ========== 手机版：卡片笔记区统一为笔记本样式 + 格式栏常驻吸顶 ========== */
+    (function unifyCardNoteEditorStyleM() {
+      function applyLayoutM() {
+        const cardOv = document.getElementById('mCardOverlay');
+        const cardArt = document.getElementById('mcArticle');
+        if (!cardOv || !cardArt || !cardArt.parentNode) return;
+        const box = cardArt.parentNode;
+        const modeBar = box.querySelector('.mode-bar');
+        const tocBar = document.getElementById('mcTocBar');
+        const toolbar = box.querySelector('.rt-toolbar');
+        const imgWrap = document.getElementById('mcImgUploadWrap');
+
+        if (imgWrap && modeBar && imgWrap.nextSibling !== modeBar) {
+          box.insertBefore(imgWrap, modeBar);
+        }
+
+        if (modeBar && toolbar && !box.querySelector('.mc-sticky-tools')) {
+          const stickyWrap = document.createElement('div');
+          stickyWrap.className = 'mc-sticky-tools';
+          stickyWrap.style.backgroundColor = cardOv.style.background || '#fcfcff';
+          box.insertBefore(stickyWrap, modeBar);
+          stickyWrap.appendChild(modeBar);
+          if (tocBar) stickyWrap.appendChild(tocBar);
+          stickyWrap.appendChild(toolbar);
+        }
+      }
+
+      const _origOpenCard_stM = window.openCardOverlay;
+      if (typeof _origOpenCard_stM === 'function') {
+        window.openCardOverlay = function() {
+          _origOpenCard_stM.apply(this, arguments);
+          setTimeout(applyLayoutM, 50);
+        };
+      }
+      setTimeout(applyLayoutM, 500);
     })();
   </script>
 </body>
