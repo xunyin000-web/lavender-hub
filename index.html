@@ -5580,18 +5580,20 @@
     })();
     /* ========== 手机版：笔记新增 ☑️ 待办大纲模式（折叠 + 手指拖拽 + 划掉留存 + DD/MM/YY 完成日期） ========== */
     (function setupMobileTodoOutliner() {
-      if (!document.getElementById('wfTodoStyleM')) {
-        const st = document.createElement('style');
-        st.id = 'wfTodoStyleM';
-        st.textContent =
-          '.wf-todo-drag { cursor:grab; color:#a4abcc; font-size:13px; padding:2px 5px 0 0; user-select:none; flex-shrink:0; touch-action:none; }' +
-          '.wf-todo-cb { width:16px; height:16px; accent-color:var(--primary, #5b68c4); cursor:pointer; flex-shrink:0; margin:3px 7px 0 1px; }' +
-          '.wf-ed-row.is-todo-done > .wf-ed-text { text-decoration:line-through; color:#9aa0b8; opacity:0.78; }' +
-          '.wf-todo-date { display:inline-flex; align-items:center; font-size:10.5px; font-weight:600; color:#5b68c4; background:#eef0fc; border:1px solid #d5daf5; border-radius:5px; padding:0 5px; margin-left:6px; white-space:nowrap; flex-shrink:0; height:18px; align-self:center; }' +
-          '.wf-ed-row.wf-drag-over { outline:1.5px dashed var(--primary, #5b68c4); background:#f3f4fc; border-radius:6px; }' +
-          '.wf-ed-row.wf-touch-dragging { opacity:0.5; background:#eef0fc; }';
-        document.head.appendChild(st);
-      }
+      const oldSt = document.getElementById('wfTodoStyleM');
+      if (oldSt) oldSt.remove();
+      const st = document.createElement('style');
+      st.id = 'wfTodoStyleM';
+      st.textContent =
+        '.wf-ed-row { display:flex !important; align-items:flex-start !important; width:100% !important; }' +
+        '.wf-todo-drag { cursor:grab; color:#a4abcc; font-size:13px; padding:2px 5px 0 0; user-select:none; flex:0 0 auto !important; touch-action:none; }' +
+        '.wf-todo-cb { width:16px !important; min-width:16px !important; max-width:16px !important; height:16px !important; min-height:16px !important; max-height:16px !important; padding:0 !important; margin:4px 8px 0 2px !important; flex:0 0 16px !important; display:inline-block !important; accent-color:var(--primary, #5b68c4); cursor:pointer; }' +
+        '.wf-ed-row > .wf-ed-text { flex:1 1 auto !important; min-width:60px !important; width:auto !important; }' +
+        '.wf-ed-row.is-todo-done > .wf-ed-text { text-decoration:line-through; color:#9aa0b8; opacity:0.78; }' +
+        '.wf-todo-date { display:inline-flex; align-items:center; font-size:10.5px; font-weight:600; color:#5b68c4; background:#eef0fc; border:1px solid #d5daf5; border-radius:5px; padding:0 5px; margin-left:6px; white-space:nowrap; flex:0 0 auto !important; height:18px; align-self:center; }' +
+        '.wf-ed-row.wf-drag-over { outline:1.5px dashed var(--primary, #5b68c4); background:#f3f4fc; border-radius:6px; }' +
+        '.wf-ed-row.wf-touch-dragging { opacity:0.5; background:#eef0fc; }';
+      document.head.appendChild(st);
 
       function formatDoneDateDDMMYY(d) {
         const dt = d || new Date();
@@ -5671,7 +5673,6 @@
           scheduleMobileAutoSave();
           return;
         }
-        // 阅读模式下直接勾掉也实时落盘并同步
         if (ctx === 'note') {
           const nid = (document.getElementById('mnId')?.value || '').trim();
           const n = (state.notes || []).find(function(x) { return String(x.id).trim() === nid; });
@@ -5728,12 +5729,17 @@
         persistTodoChangeImmediateM(ctx);
       };
 
-      // 手机端触摸拖拽排序（按住 ⋮⋮ 上下拖动）
       let _touchDragM = null;
+      let _justDraggedM = false;
       function isDescendantNodeM(node, targetId) {
         if (!node || !node.children) return false;
         return node.children.some(function(ch) { return ch.id === targetId || isDescendantNodeM(ch, targetId); });
       }
+
+      window.onWfTodoDragClickM = function(e, ctx, id) {
+        if (_justDraggedM) { e.stopPropagation(); return; }
+        onWfDotClick(e, ctx, id);
+      };
 
       window.onWfTouchDragStartM = function(e, ctx, id) {
         const t = e.touches && e.touches[0];
@@ -5773,6 +5779,9 @@
           el.classList.remove('wf-drag-over', 'wf-touch-dragging');
         });
         if (!drag.moved || !drag.targetId || drag.targetId === drag.id) return;
+
+        _justDraggedM = true;
+        setTimeout(function() { _justDraggedM = false; }, 120);
 
         const tree = getWfTree(drag.ctx);
         const src = findWfNode(tree, drag.id);
@@ -5833,7 +5842,7 @@
             const isDone = !!n.done;
             const dragHandle = isRO
               ? ''
-              : ('<span class="wf-todo-drag" ontouchstart="onWfTouchDragStartM(event,\'' + ctx + '\',\'' + n.id + '\')" onclick="onWfDotClick(event,\'' + ctx + '\',\'' + n.id + '\')">⋮⋮</span>');
+              : ('<span class="wf-todo-drag" ontouchstart="onWfTouchDragStartM(event,\'' + ctx + '\',\'' + n.id + '\')" onclick="onWfTodoDragClickM(event,\'' + ctx + '\',\'' + n.id + '\')">⋮⋮</span>');
             const cbHtml = '<input type="checkbox" class="wf-todo-cb" ' + (isDone ? 'checked' : '') + ' onclick="event.stopPropagation();" onchange="toggleWfTodoCheckM(\'' + ctx + '\',\'' + n.id + '\', this.checked)">';
             const dateHtml = (isDone && n.doneDate)
               ? '<span class="wf-todo-date" onclick="event.stopPropagation();editWfTodoDateM(\'' + ctx + '\',\'' + n.id + '\')">✓ ' + esc(n.doneDate) + '</span>'
