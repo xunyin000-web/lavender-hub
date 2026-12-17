@@ -5942,6 +5942,459 @@
       injectTodoModeButtonsM();
       setTimeout(injectTodoModeButtonsM, 400);
     })();
+    /* ========== 手机版：序列/大纲/待办笔记换行与 Tab 缩进防收键盘补丁 ========== */
+    (function setupMobileOutlinerKeepKeyboard() {
+      if (typeof window.renderOutliner !== 'function') return;
+
+      // 1. 点击缩进/反缩进/移动/格式按钮时不抢走输入框焦点
+      document.addEventListener('mousedown', function(e) {
+        const active = document.activeElement;
+        if (!active || !active.classList || !active.classList.contains('wf-ed-text')) return;
+        const t = e.target;
+        if (!t || !t.closest || !t.closest('#mNoteOverlay, #mCardOverlay')) return;
+        const btn = t.closest('button, .wf-batch-btn, .wf-ed-toggle, .wf-ed-dot, .wf-ed-num-box, .wf-todo-drag');
+        if (!btn) return;
+        const oc = btn.getAttribute('onclick') || '';
+        const txt = (btn.textContent || '') + ' ' + (btn.title || '');
+        const txtTrim = (btn.textContent || '').trim();
+        const keepFocus =
+          !!btn.closest('.wf-batch-bar, .rt-toolbar') ||
+          btn.classList.contains('wf-ed-toggle') ||
+          btn.classList.contains('wf-ed-dot') ||
+          btn.classList.contains('wf-ed-num-box') ||
+          btn.classList.contains('wf-todo-drag') ||
+          /Indent|Outdent|Tab|wfMove/i.test(oc) ||
+          /[⇥⇤↹↳↰]/.test(txt) ||
+          /缩进|反缩进|退格/.test(txt) ||
+          txtTrim === '↑' || txtTrim === '↓';
+        if (keepFocus) e.preventDefault();
+      }, true);
+
+      function getWrapEl(ctx) {
+        return document.getElementById(ctx === 'note' ? 'mnOutliner' : 'mcOutliner');
+      }
+
+      function getNodeId(nodeEl) {
+        if (!nodeEl || !nodeEl.classList || !nodeEl.classList.contains('wf-ed-node')) return '';
+        const row = nodeEl.querySelector(':scope > .wf-ed-row');
+        const txt = row ? row.querySelector(':scope > .wf-ed-text') : null;
+        return txt ? (txt.dataset.id || '') : '';
+      }
+
+      function getNodeParentContainerId(nodeEl, rootWrap) {
+        const p = nodeEl ? nodeEl.parentElement : null;
+        if (!p || p === rootWrap) return '__ROOT__';
+        if (p.classList && p.classList.contains('wf-ed-children')) {
+          return getNodeId(p.parentElement) || '__ROOT__';
+        }
+        return '__ROOT__';
+      }
+
+      function getCaretOffset(el) {
+        try {
+          const sel = window.getSelection();
+          if (!sel || !sel.rangeCount) return -1;
+          const r = sel.getRangeAt(0);
+          if (!el.contains(r.startContainer)) return -1;
+          const pre = r.cloneRange();
+          pre.selectNodeContents(el);
+          pre.setEnd(r.startContainer, r.startOffset);
+          return pre.toString().length;
+        } catch (e) {
+          return -1;
+        }
+      }
+
+      function setCaretOffset(el, offset) {
+        try {
+          const sel = window.getSelection();
+          if (!sel) return;
+          const r = document.createRange();
+          if (offset === 'start' || offset === 0) {
+            const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, null);
+            const firstText = walker.nextNode();
+            if (firstText) r.setStart(firstText, 0);
+            else r.setStart(el, 0);
+            r.collapse(true);
+          } else if (offset === 'end' || offset < 0) {
+            r.selectNodeContents(el);
+            r.collapse(false);
+          } else {
+            let rem = offset;
+            let placed = false;
+            const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, null);
+            let node;
+            while ((node = walker.nextNode())) {
+              const len = node.nodeValue ? node.nodeValue.length : 0;
+              if (rem <= len) {
+                r.setStart(node, rem);
+                r.collapse(true);
+                placed = true;
+                break;
+              }
+              rem -= len;
+            }
+            if (!placed) {
+              r.selectNodeContents(el);
+              r.collapse(false);
+            }
+          }
+          sel.removeAllRanges();
+          sel.addRange(r);
+        } catch (e) {}
+      }
+
+      function focusEditableKeepKb(el, offset) {
+        if (!el) return;
+        try {
+          el.focus({ preventScroll: true });
+        } catch (e) {
+          el.focus();
+        }
+        setCaretOffset(el, offset);
+      }
+
+      function ensureVisibleAboveKb(el, wrap) {
+        try {
+          if (!el || !wrap) return;
+          const rect = el.getBoundingClientRect();
+          const wrapRect = wrap.getBoundingClientRect();
+          if (rect.bottom > wrapRect.bottom - 12 || rect.top < wrapRect.top + 8) {
+            el.scrollIntoView({ block: 'nearest' });
+          }
+        } catch (e) {}
+      }
+
+      function syncAttributes(oldEl, newEl) {
+        Array.from(oldEl.attributes).forEach(function(attr) {
+          if (!newEl.hasAttribute(attr.name)) oldEl.removeAttribute(attr.name);
+        });
+        Array.from(newEl.attributes).forEach(function(attr) {
+          if (oldEl.getAttribute(attr.name) !== attr.value) {
+            oldEl.setAttribute(attr.name, attr.value);
+          }
+        });
+      }
+
+      function indexSubtree(rootEl, map) {
+        rootEl.querySelectorAll('.wf-ed-node').forEach(function(n) {
+          const id = getNodeId(n);
+          if (id) map[id] = n;
+        });
+      }
+
+      function findTempNodeById(tempWrap, id) {
+        if (!id) return null;
+        const nodes = tempWrap.querySelectorAll('.wf-ed-node');
+        for (let i = 0; i < nodes.length; i++) {
+          if (getNodeId(nodes[i]) === id) return nodes[i];
+        }
+        return null;
+      }
+
+      function ensureLiveParent(wrap, tempWrap, existingById, parentId) {
+        if (parentId === '__ROOT__') return wrap;
+        const liveParentNode = existingById[parentId];
+        if (!liveParentNode) return null;
+        let liveKids = liveParentNode.querySelector(':scope > .wf-ed-children');
+        const tempParentNode = findTempNodeById(tempWrap, parentId);
+        const tempKids = tempParentNode ? tempParentNode.querySelector(':scope > .wf-ed-children') : null;
+        if (!liveKids) {
+          liveKids = document.createElement('div');
+          liveKids.className = tempKids ? tempKids.className : 'wf-ed-children';
+          liveParentNode.appendChild(liveKids);
+        } else if (tempKids && liveKids.className !== tempKids.className) {
+          liveKids.className = tempKids.className;
+        }
+        return liveKids;
+      }
+
+      function insertNodeAtMatchingPos(liveParent, tempParent, tempNode, liveNode, existingById, useMoveBefore) {
+        const tempSibs = Array.from(tempParent.querySelectorAll(':scope > .wf-ed-node'));
+        const idx = tempSibs.indexOf(tempNode);
+        let refEl = null;
+        for (let i = idx + 1; i < tempSibs.length; i++) {
+          const sid = getNodeId(tempSibs[i]);
+          if (sid && existingById[sid] && existingById[sid].parentElement === liveParent) {
+            refEl = existingById[sid];
+            break;
+          }
+        }
+        if (useMoveBefore && liveNode.isConnected && typeof liveParent.moveBefore === 'function') {
+          liveParent.moveBefore(liveNode, refEl || null);
+        } else {
+          liveParent.insertBefore(liveNode, refEl || null);
+        }
+      }
+
+      function syncRowPreserveText(oldRow, newRow, isProtected) {
+        if (oldRow.className !== newRow.className) oldRow.className = newRow.className;
+        syncAttributes(oldRow, newRow);
+
+        const oldTxt = oldRow.querySelector(':scope > .wf-ed-text');
+        const newTxt = newRow.querySelector(':scope > .wf-ed-text');
+        if (!oldTxt || !newTxt) return;
+
+        const newChildren = Array.from(newRow.childNodes);
+        const splitIdx = newChildren.indexOf(newTxt);
+        if (splitIdx < 0) return;
+        const newBefore = newChildren.slice(0, splitIdx);
+        const newAfter = newChildren.slice(splitIdx + 1);
+
+        while (oldTxt.previousSibling) oldRow.removeChild(oldTxt.previousSibling);
+        while (oldTxt.nextSibling) oldRow.removeChild(oldTxt.nextSibling);
+
+        newBefore.forEach(function(ch) { oldRow.insertBefore(ch, oldTxt); });
+        newAfter.forEach(function(ch) { oldRow.appendChild(ch); });
+
+        if (oldTxt.className !== newTxt.className) oldTxt.className = newTxt.className;
+        syncAttributes(oldTxt, newTxt);
+        if (oldTxt.innerHTML !== newTxt.innerHTML) {
+          if (!isProtected || oldTxt.textContent !== newTxt.textContent) {
+            const caret = isProtected ? getCaretOffset(oldTxt) : -1;
+            oldTxt.innerHTML = newTxt.innerHTML;
+            if (isProtected && caret >= 0) setCaretOffset(oldTxt, caret);
+          }
+        }
+      }
+
+      function reconcileNodeList(liveParent, newParent, existingById, protectedId, isRoot) {
+        if (isRoot) {
+          const liveBatch = liveParent.querySelector(':scope > .wf-batch-bar');
+          const newBatch = newParent.querySelector(':scope > .wf-batch-bar');
+          if (newBatch) {
+            if (liveBatch) {
+              if (liveBatch.innerHTML !== newBatch.innerHTML) liveBatch.innerHTML = newBatch.innerHTML;
+            } else {
+              liveParent.insertBefore(newBatch.cloneNode(true), liveParent.firstChild);
+            }
+          } else if (liveBatch) {
+            liveBatch.remove();
+          }
+        }
+
+        const newNodes = Array.from(newParent.querySelectorAll(':scope > .wf-ed-node'));
+        const liveNodes = Array.from(liveParent.querySelectorAll(':scope > .wf-ed-node'));
+
+        const desiredIds = new Set();
+        newNodes.forEach(function(nn) {
+          const id = getNodeId(nn);
+          if (id) desiredIds.add(id);
+        });
+
+        const protectedElGlobal = protectedId ? existingById[protectedId] : null;
+        let protectedLiveEl = null;
+        if (protectedId && desiredIds.has(protectedId) && protectedElGlobal && protectedElGlobal.parentElement === liveParent) {
+          protectedLiveEl = protectedElGlobal;
+        }
+
+        liveNodes.forEach(function(ln) {
+          if (ln.parentElement !== liveParent) return;
+          const id = getNodeId(ln);
+          if (!desiredIds.has(id)) {
+            if (protectedElGlobal && ln.contains(protectedElGlobal)) return;
+            ln.remove();
+          }
+        });
+
+        function materializeChild(nn) {
+          const id = getNodeId(nn);
+          let liveChild = id ? existingById[id] : null;
+          if (!liveChild || (protectedElGlobal && liveChild !== protectedElGlobal && liveChild.contains(protectedElGlobal))) {
+            liveChild = nn.cloneNode(true);
+            if (id) {
+              existingById[id] = liveChild;
+              indexSubtree(liveChild, existingById);
+            }
+          }
+          return liveChild;
+        }
+
+        function placeBeforeRef(childEl, refEl) {
+          if (childEl === refEl) return;
+          if (childEl.parentElement === liveParent && childEl.nextElementSibling === refEl) return;
+          if (childEl.isConnected && typeof liveParent.moveBefore === 'function' && protectedElGlobal && childEl.contains(protectedElGlobal)) {
+            liveParent.moveBefore(childEl, refEl || null);
+          } else {
+            liveParent.insertBefore(childEl, refEl || null);
+          }
+        }
+
+        const targetIdx = protectedLiveEl
+          ? newNodes.findIndex(function(nn) { return getNodeId(nn) === protectedId; })
+          : -1;
+
+        if (protectedLiveEl && targetIdx >= 0) {
+          for (let i = 0; i < targetIdx; i++) {
+            placeBeforeRef(materializeChild(newNodes[i]), protectedLiveEl);
+          }
+          let backRef = null;
+          for (let i = newNodes.length - 1; i > targetIdx; i--) {
+            const childEl = materializeChild(newNodes[i]);
+            placeBeforeRef(childEl, backRef);
+            backRef = childEl;
+          }
+        } else {
+          let backRef = null;
+          for (let i = newNodes.length - 1; i >= 0; i--) {
+            const childEl = materializeChild(newNodes[i]);
+            placeBeforeRef(childEl, backRef);
+            backRef = childEl;
+          }
+        }
+
+        newNodes.forEach(function(nn) {
+          const id = getNodeId(nn);
+          const liveChild = id ? existingById[id] : null;
+          if (!liveChild) return;
+
+          const liveRow = liveChild.querySelector(':scope > .wf-ed-row');
+          const newRow = nn.querySelector(':scope > .wf-ed-row');
+          if (liveRow && newRow) {
+            syncRowPreserveText(liveRow, newRow, id === protectedId);
+          }
+
+          const liveKids = liveChild.querySelector(':scope > .wf-ed-children');
+          const newKids = nn.querySelector(':scope > .wf-ed-children');
+          if (newKids) {
+            if (liveKids) {
+              if (liveKids.className !== newKids.className) liveKids.className = newKids.className;
+              reconcileNodeList(liveKids, newKids, existingById, protectedId, false);
+            } else {
+              const clonedKids = newKids.cloneNode(true);
+              liveChild.appendChild(clonedKids);
+              indexSubtree(clonedKids, existingById);
+            }
+          } else if (liveKids) {
+            if (!(protectedElGlobal && liveKids.contains(protectedElGlobal))) {
+              liveKids.remove();
+            }
+          }
+        });
+      }
+
+      const _prevRenderOutliner_kb = window.renderOutliner;
+      renderOutliner = function(ctx, focusId) {
+        const wrap = getWrapEl(ctx);
+        const isRO = (ctx === 'note') ? !state.noteEditMode : !state.cardEditMode;
+        const curMode = String((typeof editorMode !== 'undefined' && editorMode[ctx]) || '');
+
+        if (!wrap || !wrap.isConnected || isRO || wrap.children.length === 0 || (wrap.dataset.wfLastMode && wrap.dataset.wfLastMode !== curMode)) {
+          _prevRenderOutliner_kb.apply(this, arguments);
+          if (wrap) wrap.dataset.wfLastMode = curMode;
+          return;
+        }
+
+        const prevActive = document.activeElement;
+        const wasFocusedInWrap = !!(prevActive && wrap.contains(prevActive) && prevActive.classList && prevActive.classList.contains('wf-ed-text'));
+        const prevId = wasFocusedInWrap ? (prevActive.dataset.id || '') : '';
+        const targetId = focusId || prevId;
+
+        if (!wasFocusedInWrap && !focusId) {
+          _prevRenderOutliner_kb.apply(this, arguments);
+          wrap.dataset.wfLastMode = curMode;
+          return;
+        }
+
+        const savedCaret = wasFocusedInWrap ? getCaretOffset(prevActive) : -1;
+
+        // 在离屏临时容器里生成新 HTML，不销毁当前正在输入的 DOM
+        const wrapId = wrap.id;
+        const tempWrap = document.createElement('div');
+        tempWrap.style.display = 'none';
+        tempWrap.id = wrapId;
+        wrap.id = '__wf_live_hold_' + ctx;
+        document.body.appendChild(tempWrap);
+        try {
+          _prevRenderOutliner_kb.call(this, ctx, '');
+        } finally {
+          wrap.id = wrapId;
+          tempWrap.remove();
+        }
+
+        wrap.dataset.wfLastMode = curMode;
+
+        try {
+          const tempTargetNode = findTempNodeById(tempWrap, targetId);
+          if (!tempTargetNode || tempTargetNode.closest('.wf-ed-children.collapsed')) {
+            _prevRenderOutliner_kb.call(this, ctx, focusId);
+            return;
+          }
+
+          const existingById = {};
+          indexSubtree(wrap, existingById);
+
+          const tempParentId = getNodeParentContainerId(tempTargetNode, tempWrap);
+          const tempParent = tempTargetNode.parentElement;
+          const liveNewParent = ensureLiveParent(wrap, tempWrap, existingById, tempParentId);
+          if (!liveNewParent) {
+            _prevRenderOutliner_kb.call(this, ctx, focusId);
+            return;
+          }
+
+          let activeElAfter = null;
+
+          if (targetId !== prevId) {
+            // 换行新建行 / Backspace 跳到上一行：先聚焦目标行，再清理旧行
+            const existedBefore = !!existingById[targetId];
+            if (existedBefore) {
+              const liveTarget = existingById[targetId];
+              const liveTxt = liveTarget.querySelector(':scope > .wf-ed-row > .wf-ed-text');
+              const tempTxt = tempTargetNode.querySelector(':scope > .wf-ed-row > .wf-ed-text');
+              let targetCaret = 'end';
+              if (liveTxt && tempTxt && tempTxt.textContent.length > liveTxt.textContent.length) {
+                targetCaret = liveTxt.textContent.length;
+                liveTxt.innerHTML = tempTxt.innerHTML;
+              }
+              focusEditableKeepKb(liveTxt, targetCaret);
+              activeElAfter = liveTxt;
+            } else {
+              const liveNewNode = tempTargetNode.cloneNode(true);
+              insertNodeAtMatchingPos(liveNewParent, tempParent, tempTargetNode, liveNewNode, existingById, false);
+              existingById[targetId] = liveNewNode;
+              indexSubtree(liveNewNode, existingById);
+              const liveNewTxt = liveNewNode.querySelector(':scope > .wf-ed-row > .wf-ed-text');
+              focusEditableKeepKb(liveNewTxt, 'start');
+              activeElAfter = liveNewTxt;
+            }
+          } else {
+            // Tab 缩进 / Shift+Tab 反缩进 / 原地更新
+            const liveTargetNode = existingById[targetId];
+            if (!liveTargetNode) {
+              _prevRenderOutliner_kb.call(this, ctx, focusId);
+              return;
+            }
+            const oldParentId = getNodeParentContainerId(liveTargetNode, wrap);
+            if (oldParentId !== tempParentId) {
+              if (typeof liveNewParent.moveBefore === 'function') {
+                insertNodeAtMatchingPos(liveNewParent, tempParent, tempTargetNode, liveTargetNode, existingById, true);
+                activeElAfter = liveTargetNode.querySelector(':scope > .wf-ed-row > .wf-ed-text');
+              } else {
+                const clonedTarget = tempTargetNode.cloneNode(true);
+                insertNodeAtMatchingPos(liveNewParent, tempParent, tempTargetNode, clonedTarget, existingById, false);
+                const clonedTxt = clonedTarget.querySelector(':scope > .wf-ed-row > .wf-ed-text');
+                focusEditableKeepKb(clonedTxt, savedCaret >= 0 ? savedCaret : 'end');
+                liveTargetNode.remove();
+                existingById[targetId] = clonedTarget;
+                indexSubtree(clonedTarget, existingById);
+                activeElAfter = clonedTxt;
+              }
+            } else {
+              activeElAfter = liveTargetNode.querySelector(':scope > .wf-ed-row > .wf-ed-text');
+            }
+          }
+
+          reconcileNodeList(wrap, tempWrap, existingById, targetId, true);
+          if (focusId && activeElAfter) {
+            ensureVisibleAboveKb(activeElAfter, wrap);
+          }
+        } catch (err) {
+          console.error('Outliner keep-kb fallback:', err);
+          _prevRenderOutliner_kb.call(this, ctx, focusId);
+        }
+      };
+      window.renderOutliner = renderOutliner;
+    })();
   </script>
 </body>
 </html>
