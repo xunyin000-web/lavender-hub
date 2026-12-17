@@ -5942,7 +5942,7 @@
       injectTodoModeButtonsM();
       setTimeout(injectTodoModeButtonsM, 400);
     })();
-    /* ========== 手机版：序列/大纲/待办笔记换行与 Tab 缩进防收键盘补丁 ========== */
+    /* ========== 手机版：序列/大纲/待办笔记换行与 Tab 缩进防收键盘补丁（修复 Enter 克隆重复版） ========== */
     (function setupMobileOutlinerKeepKeyboard() {
       if (typeof window.renderOutliner !== 'function') return;
 
@@ -6076,10 +6076,14 @@
         });
       }
 
-      function indexSubtree(rootEl, map) {
+      function indexSubtree(rootEl, map, overwrite) {
+        if (rootEl.classList && rootEl.classList.contains('wf-ed-node')) {
+          const rid = getNodeId(rootEl);
+          if (rid && (overwrite || !map[rid])) map[rid] = rootEl;
+        }
         rootEl.querySelectorAll('.wf-ed-node').forEach(function(n) {
           const id = getNodeId(n);
-          if (id) map[id] = n;
+          if (id && (overwrite || !map[id])) map[id] = n;
         });
       }
 
@@ -6183,29 +6187,46 @@
         });
 
         const protectedElGlobal = protectedId ? existingById[protectedId] : null;
-        let protectedLiveEl = null;
-        if (protectedId && desiredIds.has(protectedId) && protectedElGlobal && protectedElGlobal.parentElement === liveParent) {
-          protectedLiveEl = protectedElGlobal;
-        }
 
+        // 清理多余项与历史重复 DOM 节点（保留正在编辑的分支）
+        const seenLive = {};
         liveNodes.forEach(function(ln) {
           if (ln.parentElement !== liveParent) return;
           const id = getNodeId(ln);
-          if (!desiredIds.has(id)) {
-            if (protectedElGlobal && ln.contains(protectedElGlobal)) return;
-            ln.remove();
+          if (!id || !desiredIds.has(id)) {
+            if (!(protectedElGlobal && (ln === protectedElGlobal || ln.contains(protectedElGlobal)))) {
+              ln.remove();
+            }
+            return;
+          }
+          if (!seenLive[id]) {
+            seenLive[id] = ln;
+          } else {
+            const keepCur = protectedElGlobal && (ln === protectedElGlobal || ln.contains(protectedElGlobal));
+            if (keepCur) {
+              seenLive[id].remove();
+              seenLive[id] = ln;
+            } else {
+              ln.remove();
+            }
           }
         });
+        Object.keys(seenLive).forEach(function(id) {
+          indexSubtree(seenLive[id], existingById, true);
+        });
 
+        const currentLiveNodes = Array.from(liveParent.querySelectorAll(':scope > .wf-ed-node'));
+        const protectedBranchEl = protectedElGlobal
+          ? (currentLiveNodes.find(function(ln) { return ln === protectedElGlobal || ln.contains(protectedElGlobal); }) || null)
+          : null;
+
+        // 直接复用已有节点，绝不再克隆已存在的父节点
         function materializeChild(nn) {
           const id = getNodeId(nn);
           let liveChild = id ? existingById[id] : null;
-          if (!liveChild || (protectedElGlobal && liveChild !== protectedElGlobal && liveChild.contains(protectedElGlobal))) {
+          if (!liveChild) {
             liveChild = nn.cloneNode(true);
-            if (id) {
-              existingById[id] = liveChild;
-              indexSubtree(liveChild, existingById);
-            }
+            if (id) indexSubtree(liveChild, existingById, true);
           }
           return liveChild;
         }
@@ -6213,20 +6234,20 @@
         function placeBeforeRef(childEl, refEl) {
           if (childEl === refEl) return;
           if (childEl.parentElement === liveParent && childEl.nextElementSibling === refEl) return;
-          if (childEl.isConnected && typeof liveParent.moveBefore === 'function' && protectedElGlobal && childEl.contains(protectedElGlobal)) {
+          if (childEl.isConnected && typeof liveParent.moveBefore === 'function' && protectedElGlobal && (childEl === protectedElGlobal || childEl.contains(protectedElGlobal))) {
             liveParent.moveBefore(childEl, refEl || null);
           } else {
             liveParent.insertBefore(childEl, refEl || null);
           }
         }
 
-        const targetIdx = protectedLiveEl
-          ? newNodes.findIndex(function(nn) { return getNodeId(nn) === protectedId; })
+        const targetIdx = protectedBranchEl
+          ? newNodes.findIndex(function(nn) { return getNodeId(nn) === getNodeId(protectedBranchEl); })
           : -1;
 
-        if (protectedLiveEl && targetIdx >= 0) {
+        if (protectedBranchEl && targetIdx >= 0) {
           for (let i = 0; i < targetIdx; i++) {
-            placeBeforeRef(materializeChild(newNodes[i]), protectedLiveEl);
+            placeBeforeRef(materializeChild(newNodes[i]), protectedBranchEl);
           }
           let backRef = null;
           for (let i = newNodes.length - 1; i > targetIdx; i--) {
@@ -6263,7 +6284,7 @@
             } else {
               const clonedKids = newKids.cloneNode(true);
               liveChild.appendChild(clonedKids);
-              indexSubtree(clonedKids, existingById);
+              indexSubtree(clonedKids, existingById, true);
             }
           } else if (liveKids) {
             if (!(protectedElGlobal && liveKids.contains(protectedElGlobal))) {
@@ -6298,7 +6319,6 @@
 
         const savedCaret = wasFocusedInWrap ? getCaretOffset(prevActive) : -1;
 
-        // 在离屏临时容器里生成新 HTML，不销毁当前正在输入的 DOM
         const wrapId = wrap.id;
         const tempWrap = document.createElement('div');
         tempWrap.style.display = 'none';
@@ -6322,7 +6342,14 @@
           }
 
           const existingById = {};
-          indexSubtree(wrap, existingById);
+          if (wasFocusedInWrap && prevId) {
+            const activeNodeEl = prevActive.closest('.wf-ed-node');
+            if (activeNodeEl && wrap.contains(activeNodeEl)) {
+              existingById[prevId] = activeNodeEl;
+              indexSubtree(activeNodeEl, existingById, true);
+            }
+          }
+          indexSubtree(wrap, existingById, false);
 
           const tempParentId = getNodeParentContainerId(tempTargetNode, tempWrap);
           const tempParent = tempTargetNode.parentElement;
@@ -6335,7 +6362,6 @@
           let activeElAfter = null;
 
           if (targetId !== prevId) {
-            // 换行新建行 / Backspace 跳到上一行：先聚焦目标行，再清理旧行
             const existedBefore = !!existingById[targetId];
             if (existedBefore) {
               const liveTarget = existingById[targetId];
@@ -6351,14 +6377,12 @@
             } else {
               const liveNewNode = tempTargetNode.cloneNode(true);
               insertNodeAtMatchingPos(liveNewParent, tempParent, tempTargetNode, liveNewNode, existingById, false);
-              existingById[targetId] = liveNewNode;
-              indexSubtree(liveNewNode, existingById);
+              indexSubtree(liveNewNode, existingById, true);
               const liveNewTxt = liveNewNode.querySelector(':scope > .wf-ed-row > .wf-ed-text');
               focusEditableKeepKb(liveNewTxt, 'start');
               activeElAfter = liveNewTxt;
             }
           } else {
-            // Tab 缩进 / Shift+Tab 反缩进 / 原地更新
             const liveTargetNode = existingById[targetId];
             if (!liveTargetNode) {
               _prevRenderOutliner_kb.call(this, ctx, focusId);
@@ -6375,8 +6399,7 @@
                 const clonedTxt = clonedTarget.querySelector(':scope > .wf-ed-row > .wf-ed-text');
                 focusEditableKeepKb(clonedTxt, savedCaret >= 0 ? savedCaret : 'end');
                 liveTargetNode.remove();
-                existingById[targetId] = clonedTarget;
-                indexSubtree(clonedTarget, existingById);
+                indexSubtree(clonedTarget, existingById, true);
                 activeElAfter = clonedTxt;
               }
             } else {
