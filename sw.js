@@ -1,4 +1,4 @@
-const CACHE_NAME = 'lavender-pwa-v30';
+const CACHE_NAME = 'lavender-pwa-v31';
 const ASSETS = ['./', './index.html', './manifest.json'];
 
 self.addEventListener('install', function(e) {
