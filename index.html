@@ -6418,6 +6418,38 @@
       };
       window.renderOutliner = renderOutliner;
     })();
+    /* ========== 手机版：自动同步电脑端设置的看板背景色 ========== */
+  (function syncMobileBoardBg() {
+    function applyBgM() {
+      const body = document.getElementById('mBoardBody');
+      if (!body) return;
+      let best = { global: '', boards: {}, ts: 0 };
+      function consider(raw) {
+        if (!raw) return;
+        try {
+          const obj = typeof raw === 'string' ? JSON.parse(raw) : raw;
+          if (obj && (Number(obj.ts) || 0) >= best.ts) {
+            best = { global: obj.global || '', boards: obj.boards || {}, ts: Number(obj.ts) || 0 };
+          }
+        } catch (e) {}
+      }
+      try { consider(localStorage.getItem('lavender_board_bg_v1')); } catch (e) {}
+      (state.notes || []).forEach(function(n) {
+        if (n && n.tag === '__SYS_BOARD_BG__' && n.content) consider(n.content);
+      });
+      const cat = state.activeBoard || '';
+      const val = Object.prototype.hasOwnProperty.call(best.boards, cat) ? best.boards[cat] : best.global;
+      body.style.background = val || '';
+    }
+    if (typeof window.renderBoard === 'function') {
+      const _orig_bgM = window.renderBoard;
+      window.renderBoard = function() {
+        _orig_bgM.apply(this, arguments);
+        applyBgM();
+      };
+    }
+    setTimeout(applyBgM, 500);
+  })();
   </script>
 </body>
 </html>
