@@ -6649,6 +6649,440 @@
     }
     setTimeout(applyBgM, 500);
   })();
+  /* ========== 大纲笔记：保留多级缩进的复制与粘贴补丁（兼容 • / 12 / ☑️ 模式） ========== */
+    (function setupWfIndentCopyPaste() {
+      const OUTLINER_CTX = {
+        qnOutliner: 'note',
+        mNoteOutliner: 'card',
+        mnOutliner: 'note',
+        mcOutliner: 'card'
+      };
+      const OUTLINER_SELECTOR = '#qnOutliner, #mNoteOutliner, #mnOutliner, #mcOutliner';
+      const CUSTOM_MIME = 'application/x-lavender-wf';
+
+      function escHtml(str) {
+        return String(str || '')
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;')
+          .replace(/'/g, '&#39;');
+      }
+
+      function makeWfId() {
+        return 'wf_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 8);
+      }
+
+      function toElem(node) {
+        return !node ? null : (node.nodeType === 1 ? node : node.parentElement);
+      }
+
+      function getOutlinerInfo(el) {
+        if (!el || !el.closest) return null;
+        const wrap = el.closest(OUTLINER_SELECTOR);
+        if (!wrap || !OUTLINER_CTX[wrap.id]) return null;
+        return { el: wrap, ctx: OUTLINER_CTX[wrap.id] };
+      }
+
+      function getNodeDepth(nodeEl, rootEl) {
+        let d = 0;
+        let p = nodeEl ? nodeEl.parentElement : null;
+        while (p && p !== rootEl) {
+          if (p.classList && p.classList.contains('wf-ed-children')) d++;
+          p = p.parentElement;
+        }
+        return d;
+      }
+
+      function isHiddenByCollapse(nodeEl, rootEl) {
+        let p = nodeEl ? nodeEl.parentElement : null;
+        while (p && p !== rootEl) {
+          if (p.classList && p.classList.contains('wf-ed-children') && p.classList.contains('collapsed')) {
+            return true;
+          }
+          p = p.parentElement;
+        }
+        return false;
+      }
+
+      function cleanInlineHtml(raw) {
+        const tmp = document.createElement('div');
+        tmp.innerHTML = String(raw || '');
+        tmp.querySelectorAll('script, style, meta, link').forEach(function(el) { el.remove(); });
+        tmp.querySelectorAll('*').forEach(function(el) {
+          Array.from(el.attributes).forEach(function(attr) {
+            const name = attr.name.toLowerCase();
+            if (name.indexOf('on') === 0 || name === 'id' || name === 'class' || name === 'data-id') {
+              el.removeAttribute(attr.name);
+            } else if (name === 'style') {
+              const kept = [];
+              attr.value.split(';').forEach(function(part) {
+                const idx = part.indexOf(':');
+                if (idx < 0) return;
+                const prop = part.slice(0, idx).trim().toLowerCase();
+                const val = part.slice(idx + 1).trim();
+                if (/^(color|background|background-color|font-weight|font-style|text-decoration)$/.test(prop) && val) {
+                  kept.push(prop + ':' + val);
+                }
+              });
+              if (kept.length) el.setAttribute('style', kept.join(';'));
+              else el.removeAttribute('style');
+            }
+          });
+        });
+        return tmp.innerHTML
+          .replace(/^(\s|&nbsp;|<br\s*\/?>)+/gi, '')
+          .replace(/(\s|&nbsp;|<br\s*\/?>)+$/gi, '')
+          .trim();
+      }
+
+      function buildNestedTree(items) {
+        const roots = [];
+        const stack = [];
+        items.forEach(function(it) {
+          const d = Math.max(0, Number(it.depth) || 0);
+          const node = {
+            id: makeWfId(),
+            html: it.html !== undefined ? it.html : escHtml(it.text || ''),
+            collapsed: false,
+            children: []
+          };
+          if (it.done) {
+            node.done = true;
+            node.doneDate = it.doneDate || '';
+          }
+          while (stack.length > 0 && stack[stack.length - 1].depth >= d) {
+            stack.pop();
+          }
+          if (stack.length === 0) roots.push(node);
+          else stack[stack.length - 1].node.children.push(node);
+          stack.push({ depth: d, node: node });
+        });
+        return roots;
+      }
+
+      function buildNestedUlHtml(items, isTodo) {
+        const roots = buildNestedTree(items);
+        function renderList(nodes) {
+          if (!nodes.length) return '';
+          return '<ul>' + nodes.map(function(n) {
+            const prefix = isTodo ? (n.done ? '☑ ' : '☐ ') : '';
+            const suffix = (isTodo && n.done && n.doneDate) ? (' ✓ ' + escHtml(n.doneDate)) : '';
+            return '<li>' + prefix + n.html + suffix + renderList(n.children) + '</li>';
+          }).join('') + '</ul>';
+        }
+        return renderList(roots);
+      }
+
+      function parseWfDomNodes(root) {
+        const out = [];
+        function walk(nodeEl, depth) {
+          const txtEl = nodeEl.querySelector(':scope > .wf-ed-row > .wf-ed-text');
+          if (txtEl) {
+            const html = cleanInlineHtml(txtEl.innerHTML);
+            const tmp = document.createElement('div');
+            tmp.innerHTML = html;
+            const text = (tmp.textContent || '').replace(/\u00a0/g, ' ').trim();
+            const cb = nodeEl.querySelector(':scope > .wf-ed-row > .wf-todo-cb');
+            const dt = nodeEl.querySelector(':scope > .wf-ed-row > .wf-todo-date');
+            const done = !!(cb && cb.checked);
+            const doneDate = (done && dt) ? dt.textContent.replace(/^[✓\s]+/, '').trim() : '';
+            if (text) {
+              out.push({ html: html, text: text, depth: depth, done: done, doneDate: doneDate });
+            }
+          }
+          const kidsWrap = nodeEl.querySelector(':scope > .wf-ed-children');
+          if (kidsWrap) {
+            Array.from(kidsWrap.querySelectorAll(':scope > .wf-ed-node')).forEach(function(ch) {
+              walk(ch, depth + 1);
+            });
+          }
+        }
+        Array.from(root.querySelectorAll('.wf-ed-node')).forEach(function(el) {
+          const p = el.parentElement;
+          if (!p || !p.closest('.wf-ed-node')) {
+            walk(el, 0);
+          }
+        });
+        return out;
+      }
+
+      function parseHtmlListTree(container) {
+        const out = [];
+        function extractOwnLiHtml(li) {
+          const clone = li.cloneNode(true);
+          clone.querySelectorAll('ul, ol, .wf-ed-children').forEach(function(el) { el.remove(); });
+          Array.from(clone.querySelectorAll('p, div')).forEach(function(blk) {
+            if (!blk.parentNode) return;
+            const frag = document.createDocumentFragment();
+            while (blk.firstChild) frag.appendChild(blk.firstChild);
+            blk.parentNode.replaceChild(frag, blk);
+          });
+          return cleanInlineHtml(clone.innerHTML);
+        }
+        function walk(el, depth) {
+          Array.from(el.childNodes).forEach(function(ch) {
+            if (ch.nodeType !== 1) return;
+            const tag = ch.tagName.toLowerCase();
+            if (tag === 'ul' || tag === 'ol') {
+              Array.from(ch.children).forEach(function(li) {
+                const ltag = li.tagName ? li.tagName.toLowerCase() : '';
+                if (ltag === 'li') {
+                  const html = extractOwnLiHtml(li);
+                  const tmp = document.createElement('div');
+                  tmp.innerHTML = html;
+                  const txt = (tmp.textContent || '').replace(/\u00a0/g, ' ').trim();
+                  if (txt) {
+                    out.push({ html: html, text: txt, depth: depth, done: false, doneDate: '' });
+                  }
+                  (function walkLiLists(node) {
+                    Array.from(node.children).forEach(function(sub) {
+                      const stag = sub.tagName.toLowerCase();
+                      if (stag === 'ul' || stag === 'ol') {
+                        walk({ childNodes: [sub] }, depth + 1);
+                      } else {
+                        walkLiLists(sub);
+                      }
+                    });
+                  })(li);
+                } else if (ltag === 'ul' || ltag === 'ol') {
+                  walk({ childNodes: [li] }, depth + 1);
+                }
+              });
+            } else if (ch.querySelector && ch.querySelector('ul, ol')) {
+              walk(ch, depth);
+            } else if (/^(h[1-6]|p|div)$/.test(tag)) {
+              const html = cleanInlineHtml(ch.innerHTML);
+              const tmp = document.createElement('div');
+              tmp.innerHTML = html;
+              const txt = (tmp.textContent || '').replace(/\u00a0/g, ' ').trim();
+              if (txt) {
+                out.push({ html: html, text: txt, depth: depth, done: false, doneDate: '' });
+              }
+            }
+          });
+        }
+        walk(container, 0);
+        return out;
+      }
+
+      function parsePlainTextLines(plain) {
+        const rawLines = String(plain || '').replace(/\r\n?/g, '\n').split('\n');
+        const parsed = [];
+        rawLines.forEach(function(rawLine) {
+          const expanded = rawLine.replace(/\u00a0/g, ' ');
+          if (!expanded.trim()) return;
+          const mIndent = expanded.match(/^[\t \u3000]*/);
+          const ws = mIndent ? mIndent[0] : '';
+          let indentScore = 0;
+          for (let i = 0; i < ws.length; i++) {
+            if (ws[i] === '\t') indentScore += 4;
+            else if (ws[i] === '\u3000') indentScore += 2;
+            else indentScore += 1;
+          }
+          let body = expanded.slice(ws.length).trim();
+          if (!body) return;
+          let done = false;
+          let doneDate = '';
+          const mTodo = body.match(/^(?:[-*+•◦▪●○·]\s*)?\[(x|X| )\]\s+(.*)$/);
+          if (mTodo) {
+            done = (mTodo[1] === 'x' || mTodo[1] === 'X');
+            body = mTodo[2].trim();
+            if (done) {
+              const mDate = body.match(/\s*✓\s*(\d{1,2}\/\d{1,2}\/\d{2,4})\s*$/);
+              if (mDate) {
+                doneDate = mDate[1];
+                body = body.slice(0, mDate.index).trim();
+              }
+            }
+          } else {
+            const mBullet = body.match(/^[•◦▪●○◆◇·\-*]\s+(.*)$/);
+            if (mBullet) body = mBullet[1].trim();
+          }
+          parsed.push({ indent: indentScore, text: body, done: done, doneDate: doneDate });
+        });
+        if (!parsed.length) return [];
+        const levels = Array.from(new Set(parsed.map(function(x) { return x.indent; }))).sort(function(a, b) { return a - b; });
+        return parsed.map(function(x) {
+          return {
+            html: escHtml(x.text),
+            text: x.text,
+            depth: levels.indexOf(x.indent),
+            done: x.done,
+            doneDate: x.doneDate
+          };
+        });
+      }
+
+      // 1. 捕获阶段监听复制：拖选多行大纲时保留完整层级缩进与格式
+      document.addEventListener('copy', function(e) {
+        if (!e.clipboardData) return;
+        const sel = window.getSelection();
+        if (!sel || sel.isCollapsed || !sel.rangeCount) return;
+        const range = sel.getRangeAt(0);
+        const infoA = getOutlinerInfo(toElem(range.startContainer));
+        const infoB = getOutlinerInfo(toElem(range.endContainer));
+        if (!infoA || !infoB || infoA.el !== infoB.el) return;
+
+        const rootEl = infoA.el;
+        const picked = [];
+        rootEl.querySelectorAll('.wf-ed-node').forEach(function(nodeEl) {
+          if (isHiddenByCollapse(nodeEl, rootEl)) return;
+          const txtEl = nodeEl.querySelector(':scope > .wf-ed-row > .wf-ed-text');
+          if (!txtEl || !range.intersectsNode(txtEl)) return;
+
+          const nodeRange = document.createRange();
+          nodeRange.selectNodeContents(txtEl);
+          const sub = range.cloneRange();
+          try {
+            if (sub.compareBoundaryPoints(Range.START_TO_START, nodeRange) < 0) {
+              sub.setStart(nodeRange.startContainer, nodeRange.startOffset);
+            }
+            if (sub.compareBoundaryPoints(Range.END_TO_END, nodeRange) > 0) {
+              sub.setEnd(nodeRange.endContainer, nodeRange.endOffset);
+            }
+          } catch (err) {
+            return;
+          }
+          if (sub.collapsed) return;
+          const selText = sub.toString();
+          if (!selText) return;
+
+          const fullText = txtEl.textContent || '';
+          let html;
+          if (selText === fullText) {
+            html = txtEl.innerHTML;
+          } else {
+            const tmp = document.createElement('div');
+            tmp.appendChild(sub.cloneContents());
+            html = tmp.innerHTML;
+          }
+
+          const cb = nodeEl.querySelector(':scope > .wf-ed-row > .wf-todo-cb');
+          const dt = nodeEl.querySelector(':scope > .wf-ed-row > .wf-todo-date');
+          const done = !!(cb && cb.checked);
+          const doneDate = (done && dt) ? dt.textContent.replace(/^[✓\s]+/, '').trim() : '';
+
+          picked.push({
+            html: html,
+            text: selText.trim(),
+            depth: getNodeDepth(nodeEl, rootEl),
+            done: done,
+            doneDate: doneDate
+          });
+        });
+
+        // 仅在跨 2 行及以上时接管，单行内选词复制保持原样
+        if (picked.length < 2) return;
+
+        const minDepth = Math.min.apply(null, picked.map(function(x) { return x.depth; }));
+        picked.forEach(function(x) { x.depth -= minDepth; });
+
+        const isTodo = !!rootEl.querySelector('.wf-todo-cb');
+        const plain = picked.map(function(x) {
+          const prefix = isTodo ? (x.done ? '[x] ' : '[ ] ') : '';
+          const suffix = (isTodo && x.done && x.doneDate) ? (' ✓ ' + x.doneDate) : '';
+          return '\t'.repeat(x.depth) + prefix + x.text + suffix;
+        }).join('\n');
+
+        const htmlOut = buildNestedUlHtml(picked, isTodo);
+        e.clipboardData.setData('text/plain', plain);
+        e.clipboardData.setData('text/html', htmlOut);
+        try {
+          e.clipboardData.setData(CUSTOM_MIME, JSON.stringify({ v: 1, items: picked }));
+        } catch (err) {}
+        e.preventDefault();
+        e.stopPropagation();
+        if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation();
+      }, true);
+
+      // 2. 捕获阶段监听粘贴：把分层内容还原为嵌套的 wf-ed-node 树
+      document.addEventListener('paste', function(e) {
+        if (!e.clipboardData) return;
+        const t = e.target;
+        const txtEl = (t && t.closest) ? t.closest('.wf-ed-text') : null;
+        if (!txtEl || txtEl.getAttribute('contenteditable') === 'false') return;
+        const info = getOutlinerInfo(txtEl);
+        if (!info) return;
+        if (typeof getWfTree !== 'function' || typeof findWfNode !== 'function' || typeof renderOutliner !== 'function') return;
+
+        const customRaw = e.clipboardData.getData(CUSTOM_MIME);
+        const clipHtml = e.clipboardData.getData('text/html');
+        const clipPlain = e.clipboardData.getData('text/plain');
+
+        let items = null;
+        let fromCustom = false;
+
+        if (customRaw) {
+          try {
+            const parsed = JSON.parse(customRaw);
+            if (parsed && Array.isArray(parsed.items) && parsed.items.length) {
+              items = parsed.items;
+              fromCustom = true;
+            }
+          } catch (err) {}
+        }
+
+        if ((!items || !items.length) && clipHtml) {
+          try {
+            const doc = new DOMParser().parseFromString(clipHtml, 'text/html');
+            if (doc.body && doc.body.querySelector('.wf-ed-node')) {
+              items = parseWfDomNodes(doc.body);
+            } else if (doc.body && doc.body.querySelector('ul, ol')) {
+              items = parseHtmlListTree(doc.body);
+            }
+          } catch (err) {}
+        }
+
+        if ((!items || !items.length) && clipPlain && /\r|\n/.test(clipPlain)) {
+          items = parsePlainTextLines(clipPlain);
+        }
+
+        if (!items || !items.length) return;
+        if (!fromCustom && items.length < 2) return;
+
+        const minDepth = Math.min.apply(null, items.map(function(x) { return Number(x.depth) || 0; }));
+        const normalized = items.map(function(x) {
+          return {
+            html: cleanInlineHtml(x.html !== undefined ? x.html : escHtml(x.text || '')),
+            text: x.text || '',
+            depth: Math.max(0, (Number(x.depth) || 0) - minDepth),
+            done: !!x.done,
+            doneDate: x.doneDate || ''
+          };
+        });
+
+        e.preventDefault();
+        e.stopPropagation();
+        if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation();
+
+        const ctx = info.ctx;
+        const tree = getWfTree(ctx);
+        const targetId = txtEl.dataset.id;
+        const f = findWfNode(tree, targetId);
+        const newRoots = buildNestedTree(normalized);
+        if (!newRoots.length) return;
+
+        if (f && f.node) {
+          f.node.html = txtEl.innerHTML;
+          const curText = (txtEl.textContent || '').replace(/\u00a0/g, ' ').trim();
+          const isCurEmpty = (curText === '' && (!f.node.children || f.node.children.length === 0));
+          if (isCurEmpty) {
+            f.list.splice(f.index, 1, ...newRoots);
+          } else {
+            f.list.splice(f.index + 1, 0, ...newRoots);
+          }
+        } else {
+          tree.push.apply(tree, newRoots);
+        }
+
+        renderOutliner(ctx, newRoots[0].id);
+        info.el.dispatchEvent(new Event('input', { bubbles: true }));
+        if (typeof updateWordCount === 'function') {
+          try { updateWordCount(ctx); } catch (err) {}
+        }
+      }, true);
+    })();
   </script>
 </body>
 </html>
