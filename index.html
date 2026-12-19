@@ -2068,23 +2068,25 @@
       state.editingChecklist.splice(to, 0, moved);
       renderCkList();
     }
-   /* ========== 手机版：大容量 IndexedDB 双保险草稿 + 按 ID 独立保存 + 可见报错提示 ========== */
+   /* ========== 手机版：updatedTs 版本锁同步 + 清旧 v1 僵尸草稿 + 严格 dirty 防误写 ========== */
     let _mDraftTimer = null, _mCloudTimer = null, _mManualLock = false, _mDraftSeq = 0;
     let _mReapplying = false, _mQuotaWarned = false;
-    const _pendingDrafts = {};   // key: 'note:<id>' 或 'card:<id>'
+    let _mNoteDirty = false, _mCardDirty = false;
+    const _mBaseTsMap = {};        // key: 'note:<id>' 或 'card:<id>' -> 打开时记录的云端 updatedTs
+    const _mBackedConflicts = {};  // 防止同一份冲突重复创建备份
+    const _pendingDrafts = {};
     const _mSavingKeys = {};
     const _mWatchdogs = {};
     const DRAFT_NOTE_KEY = 'lavender_draft_note_v2';
     const DRAFT_CARD_KEY = 'lavender_draft_card_v2';
     const ACTIVE_SESSION_KEY = 'lavender_active_session_v1';
 
-    // 简洁可见提示条（不再静默吞掉报错）
     function showLavToastM(msg, isError) {
       let el = document.getElementById('lavSaveToastM');
       if (!el) {
         el = document.createElement('div');
         el.id = 'lavSaveToastM';
-        el.style.cssText = 'position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:100001;padding:6px 13px;border-radius:18px;font-size:12px;font-weight:700;max-width:88vw;text-align:center;box-shadow:0 4px 16px rgba(36,42,88,0.2);pointer-events:none;transition:opacity 0.2s;display:none;';
+        el.style.cssText = 'position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:100001;padding:6px 13px;border-radius:18px;font-size:12px;font-weight:700;max-width:90vw;text-align:center;box-shadow:0 4px 16px rgba(36,42,88,0.2);pointer-events:none;display:none;';
         document.body.appendChild(el);
       }
       el.style.background = isError ? '#fff0f3' : '#eef0fc';
@@ -2093,10 +2095,9 @@
       el.textContent = msg;
       el.style.display = 'block';
       clearTimeout(el._hideT);
-      el._hideT = setTimeout(function() { el.style.display = 'none'; }, isError ? 5000 : 2000);
+      el._hideT = setTimeout(function() { el.style.display = 'none'; }, isError ? 5500 : 2200);
     }
 
-    // IndexedDB 大容量草稿库（避开 localStorage 5MB 上限）
     const LAV_IDB_NAME = 'lavender_drafts_db_v1';
     const LAV_IDB_STORE = 'drafts';
     let _lavIdbPromise = null;
@@ -2160,18 +2161,98 @@
 
     function isVisibleOverlayM(id) {
       const el = document.getElementById(id);
-      if (!el) return false;
-      return el.classList.contains('show') && el.style.display !== 'none';
+      return !!(el && el.classList.contains('show') && el.style.display !== 'none');
+    }
+
+    function getServerRecM(kind, id) {
+      const clean = String(id || '').trim();
+      const arr = kind === 'note' ? (state.notes || []) : (state.cards || []);
+      return arr.find(function(x) { return String(x.id || '').trim() === clean; }) || null;
+    }
+
+    function isDifferentFromServerM(kind, payload, serverRec) {
+      if (!payload || !serverRec) return true;
+      if (kind === 'note') {
+        return String(payload.title || '').trim() !== String(serverRec.title || '').trim() ||
+               String(payload.content || '') !== String(serverRec.content || '');
+      }
+      return String(payload.title || '').trim() !== String(serverRec.title || '').trim() ||
+             String(payload.note || '') !== String(serverRec.note || '') ||
+             String(payload.checklist || '') !== String(serverRec.checklist || '');
+    }
+
+    function saveConflictBackupM(kind, payload) {
+      if (!payload) return;
+      const bodyStr = kind === 'note' ? String(payload.content || '') : String(payload.note || '');
+      const sig = kind + ':' + (payload.id || '') + ':' + bodyStr.length + ':' + bodyStr.slice(0, 40);
+      if (_mBackedConflicts[sig]) return;
+      _mBackedConflicts[sig] = true;
+
+      const d = new Date();
+      const stamp = String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0') + ' ' +
+                    String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+      const bkTitle = '【冲突备份 ' + stamp + '】' + (payload.title || '未命名');
+      const bkContent = kind === 'note'
+        ? bodyStr
+        : (bodyStr + (payload.checklist ? ('\n\n[步骤备份]\n' + payload.checklist) : ''));
+
+      try {
+        const arr = JSON.parse(localStorage.getItem('lavender_conflict_backups_v1') || '[]');
+        arr.unshift({ ts: Date.now(), kind: kind, title: bkTitle, content: bkContent });
+        localStorage.setItem('lavender_conflict_backups_v1', JSON.stringify(arr.slice(0, 10)));
+      } catch (e) {}
+
+      if (navigator.onLine) {
+        google.script.run.withSuccessHandler(function(saved) {
+          if (saved && saved.id) {
+            state.notes = state.notes || [];
+            state.notes.unshift(saved);
+            if (typeof renderNotes === 'function') renderNotes();
+          }
+        }).saveNote({
+          id: '', title: bkTitle, content: bkContent,
+          color: '#fff3f6', pinned: false, tag: '冲突备份', archived: false
+        });
+      }
+    }
+
+    // 捕获打开瞬间的云端版本号，并重置 dirty（不按编辑绝不会触发写入）
+    if (typeof window.openNoteOverlay === 'function') {
+      const _origOpenNote_ts = window.openNoteOverlay;
+      window.openNoteOverlay = function() {
+        _origOpenNote_ts.apply(this, arguments);
+        const nid = (document.getElementById('mnId')?.value || arguments[0] || '').trim();
+        const rec = nid ? getServerRecM('note', nid) : null;
+        if (nid) _mBaseTsMap['note:' + nid] = rec ? (Number(rec.updatedTs) || 0) : 0;
+        _mNoteDirty = false;
+      };
+    }
+    if (typeof window.openCardOverlay === 'function') {
+      const _origOpenCard_ts = window.openCardOverlay;
+      window.openCardOverlay = function() {
+        _origOpenCard_ts.apply(this, arguments);
+        const cid = (document.getElementById('mcId')?.value || arguments[0] || '').trim();
+        const rec = cid ? getServerRecM('card', cid) : null;
+        if (cid) _mBaseTsMap['card:' + cid] = rec ? (Number(rec.updatedTs) || 0) : 0;
+        _mCardDirty = false;
+      };
     }
 
     function savePendingDraftM(kind, id, payload, extra) {
       if (!id || !payload) return null;
       const key = kind + ':' + id;
+      const prev = _pendingDrafts[key];
+      const baseTs = (prev && prev.baseUpdatedTs !== undefined)
+        ? Number(prev.baseUpdatedTs) || 0
+        : (payload.baseUpdatedTs !== undefined ? (Number(payload.baseUpdatedTs) || 0) : (_mBaseTsMap[key] || 0));
+      payload.baseUpdatedTs = baseTs;
+      payload.clientUpdatedTs = Date.now();
+      payload.isDraftSync = true;
+
       const ver = ++_mDraftSeq;
-      const rec = { key: key, kind: kind, id: id, ver: ver, ts: Date.now(), payload: payload, extra: extra || {} };
+      const rec = { key: key, kind: kind, id: id, ver: ver, ts: Date.now(), baseUpdatedTs: baseTs, payload: payload, extra: extra || {} };
       _pendingDrafts[key] = rec;
 
-      // 双写 1：同步尝试写入 localStorage（防页面瞬间被系统回收）
       try {
         localStorage.setItem(kind === 'note' ? DRAFT_NOTE_KEY : DRAFT_CARD_KEY, JSON.stringify(rec));
       } catch (e) {
@@ -2180,7 +2261,6 @@
           showLavToastM('⚠️ 本地小缓存已满，已改用大容量草稿库暂存', true);
         }
       }
-      // 双写 2：异步写入 IndexedDB 大容量草稿库
       idbPutM(rec);
       return rec;
     }
@@ -2217,11 +2297,8 @@
           cardParentId: document.getElementById('mcParentId')?.value || '',
           cardEdit: !!state.cardEditMode
         };
-        if (session.noteOpen || session.cardOpen) {
-          localStorage.setItem(ACTIVE_SESSION_KEY, JSON.stringify(session));
-        } else {
-          localStorage.removeItem(ACTIVE_SESSION_KEY);
-        }
+        if (session.noteOpen || session.cardOpen) localStorage.setItem(ACTIVE_SESSION_KEY, JSON.stringify(session));
+        else localStorage.removeItem(ACTIVE_SESSION_KEY);
       } catch (e) {}
     }
 
@@ -2234,7 +2311,10 @@
       if (!finalId || finalId.indexOf('temp_') === 0) {
         finalId = 'n_' + Date.now() + '_' + Math.floor(Math.random() * 100);
         if (idEl) idEl.value = finalId;
+        _mBaseTsMap['note:' + finalId] = 0;
       }
+      const key = 'note:' + finalId;
+      const baseTs = _mBaseTsMap[key] !== undefined ? _mBaseTsMap[key] : ((getServerRecM('note', finalId) || {}).updatedTs || 0);
       const cid = document.getElementById('mnCardId')?.value || '';
       const pnid = document.getElementById('mnParentNoteId')?.value || '';
       const rawTag = (document.getElementById('mnTag')?.value || '').trim();
@@ -2242,11 +2322,11 @@
       return {
         id: finalId, cid: cid, pnid: pnid,
         payload: {
-          id: finalId,
-          title: title || '无标题', content: content,
+          id: finalId, title: title || '无标题', content: content,
           color: state.editingNoteColor || '#ffffff',
           pinned: !!document.getElementById('mnPinned')?.checked,
-          tag: tagVal, archived: document.getElementById('mnArchived')?.value === '1'
+          tag: tagVal, archived: document.getElementById('mnArchived')?.value === '1',
+          baseUpdatedTs: Number(baseTs) || 0
         }
       };
     }
@@ -2277,41 +2357,44 @@
       if (!finalId || finalId.indexOf('temp_') === 0) {
         finalId = 'c_' + Date.now() + '_' + Math.floor(Math.random() * 100);
         if (idEl) idEl.value = finalId;
+        _mBaseTsMap['card:' + finalId] = 0;
       }
+      const key = 'card:' + finalId;
+      const baseTs = _mBaseTsMap[key] !== undefined ? _mBaseTsMap[key] : ((getServerRecM('card', finalId) || {}).updatedTs || 0);
       const parentId = (pidVal === finalId) ? '' : pidVal;
       return {
         id: finalId, pct: pct,
         payload: {
-          id: finalId,
-          parentId: parentId,
+          id: finalId, parentId: parentId,
           category: document.getElementById('mcCat')?.value || '目标',
           subType: (document.getElementById('mcSubType')?.value || '').trim(),
           title: title || '未命名卡片', status: document.getElementById('mcStatus')?.value || '待办',
           currentVal: curVal, targetVal: tarVal, unit: '%',
           startDate: document.getElementById('mcStart')?.value || '', dueDate: document.getElementById('mcDue')?.value || '',
           linkUrl: allLinks.length ? JSON.stringify(allLinks) : '',
-          note: content, color: state.editingCardColor || '', checklist: ckStr
+          note: content, color: state.editingCardColor || '', checklist: ckStr,
+          baseUpdatedTs: Number(baseTs) || 0
         }
       };
     }
 
-    // 关键修复：只读取当前真正可见的编辑弹窗，绝不让隐藏弹窗抢走保存
+    // 关键修复：只有 dirty === true 时才记录草稿与上传，绝不误写未修改的旧页面
     function snapshotCurrentDraftNow() {
-      if (isVisibleOverlayM('mNoteOverlay') && state.noteEditMode) {
+      if (isVisibleOverlayM('mNoteOverlay') && state.noteEditMode && _mNoteDirty) {
         const d = buildNotePayloadFromUI();
         if (d) {
           savePendingDraftM('note', d.id, d.payload, { cid: d.cid, pnid: d.pnid });
-          const localNote = Object.assign({ updatedAt: '待同步' }, d.payload);
+          const localNote = Object.assign({ updatedAt: '待同步', updatedTs: d.payload.baseUpdatedTs }, d.payload);
           const idx = (state.notes || []).findIndex(function(x) { return String(x.id).trim() === d.id; });
           if (idx >= 0) state.notes[idx] = localNote; else state.notes.unshift(localNote);
         }
       }
-      if (isVisibleOverlayM('mCardOverlay') && state.cardEditMode) {
+      if (isVisibleOverlayM('mCardOverlay') && state.cardEditMode && _mCardDirty) {
         const d = buildCardPayloadFromUI();
         if (d) {
           savePendingDraftM('card', d.id, d.payload, { pct: d.pct });
           if (typeof upsertLocalCard === 'function') {
-            upsertLocalCard(Object.assign({ progress: d.pct, updatedAt: '待同步' }, d.payload));
+            upsertLocalCard(Object.assign({ progress: d.pct, updatedAt: '待同步', updatedTs: d.payload.baseUpdatedTs }, d.payload));
           }
         }
       }
@@ -2344,69 +2427,94 @@
       const btn = document.getElementById(btnId);
       if (btn && btn.textContent === '💾') btn.textContent = '⏳';
 
-      const payloadCopy = Object.assign({}, rec.payload);
+      const payloadCopy = Object.assign({}, rec.payload, { isDraftSync: true });
 
-      if (rec.kind === 'note') {
-        google.script.run.withSuccessHandler(function(saved) {
-          clearTimeout(_mWatchdogs[key]);
-          _mSavingKeys[key] = false;
-          const cur = _pendingDrafts[key];
-          if (cur && cur.ver > sentVer) {
-            // 传输期间用户又写了新内容：绝不用旧回执覆盖，立刻补发最新版
-            setTimeout(function() { flushSingleDraftM(key, false); }, 150);
-            return;
-          }
+      function onSavedCommon(saved) {
+        clearTimeout(_mWatchdogs[key]);
+        _mSavingKeys[key] = false;
+
+        if (saved && saved.conflict) {
+          // 服务端发现云端保存时间更新：拒绝覆盖，把本地版另存成「【冲突备份】」便签
           removePendingDraftM(key, sentVer);
+          if (rec.kind === 'note') {
+            const i = (state.notes || []).findIndex(function(x) { return String(x.id).trim() === rec.id; });
+            if (i >= 0) state.notes[i] = saved; else state.notes.unshift(saved);
+            if ((document.getElementById('mnId')?.value || '').trim() === rec.id) _mNoteDirty = false;
+            if (typeof renderNotes === 'function') renderNotes();
+          } else {
+            if (typeof upsertLocalCard === 'function') upsertLocalCard(saved);
+            if ((document.getElementById('mcId')?.value || '').trim() === rec.id) _mCardDirty = false;
+            if (typeof renderBoard === 'function') renderBoard();
+          }
+          _mBaseTsMap[key] = Number(saved.updatedTs) || 0;
+          saveConflictBackupM(rec.kind, payloadCopy);
+          try { if (typeof saveCache === 'function') saveCache(); } catch (e) {}
+          showLavToastM('⚠️ 云端已有更新版本，已保留云端版；本地修改已另存「【冲突备份】」', true);
+          return;
+        }
+
+        const newServerTs = (saved && saved.updatedTs !== undefined) ? (Number(saved.updatedTs) || 0) : 0;
+        _mBaseTsMap[key] = newServerTs;
+
+        const cur = _pendingDrafts[key];
+        if (cur && cur.ver > sentVer) {
+          // 传输期间你又继续写了新内容：同步更新 baseUpdatedTs 后立刻补发最新版
+          cur.baseUpdatedTs = newServerTs;
+          cur.payload.baseUpdatedTs = newServerTs;
+          const sRec = getServerRecM(rec.kind, rec.id);
+          if (sRec) sRec.updatedTs = newServerTs;
+          setTimeout(function() { flushSingleDraftM(key, false); }, 150);
+          return;
+        }
+
+        removePendingDraftM(key, sentVer);
+        if (rec.kind === 'note') {
           if (saved && saved.id) {
             const i = (state.notes || []).findIndex(function(x) { return String(x.id).trim() === rec.id || String(x.id).trim() === String(saved.id).trim(); });
             if (i >= 0) state.notes[i] = saved; else state.notes.unshift(saved);
           }
-          try { if (typeof saveCache === 'function') saveCache(); } catch (e) {}
-          flashSaveBtn('mnSaveBtn', '✓ 已存');
-          if (!isVisibleOverlayM('mNoteOverlay')) {
-            if (typeof renderNotes === 'function') renderNotes();
-          }
+          if ((document.getElementById('mnId')?.value || '').trim() === rec.id) _mNoteDirty = false;
+          if (!isVisibleOverlayM('mNoteOverlay') && typeof renderNotes === 'function') renderNotes();
           if (rec.extra && rec.extra.cid && typeof renderCardChildNotes === 'function') renderCardChildNotes(rec.extra.cid);
-        }).withFailureHandler(function(err) {
-          clearTimeout(_mWatchdogs[key]);
-          _mSavingKeys[key] = false;
-          const msg = (err && err.message) ? err.message : String(err || '网络中断');
-          showLavToastM('⚠️ 笔记未传上云端（已暂存本地重试）：' + msg, true);
-        }).saveNote(payloadCopy);
-      } else {
-        google.script.run.withSuccessHandler(function(saved) {
-          clearTimeout(_mWatchdogs[key]);
-          _mSavingKeys[key] = false;
-          const cur = _pendingDrafts[key];
-          if (cur && cur.ver > sentVer) {
-            setTimeout(function() { flushSingleDraftM(key, false); }, 150);
-            return;
-          }
-          removePendingDraftM(key, sentVer);
+        } else {
           if (saved && saved.id && typeof upsertLocalCard === 'function') upsertLocalCard(saved);
-          try { if (typeof saveCache === 'function') saveCache(); } catch (e) {}
-          flashSaveBtn('mcSaveBtn', '✓ 已存');
+          if ((document.getElementById('mcId')?.value || '').trim() === rec.id) _mCardDirty = false;
           if (!isVisibleOverlayM('mCardOverlay') && typeof renderBoard === 'function') renderBoard();
-        }).withFailureHandler(function(err) {
-          clearTimeout(_mWatchdogs[key]);
-          _mSavingKeys[key] = false;
-          const msg = (err && err.message) ? err.message : String(err || '网络中断');
-          showLavToastM('⚠️ 卡片未传上云端（已暂存本地重试）：' + msg, true);
-        }).saveCard(payloadCopy);
+        }
+        try { if (typeof saveCache === 'function') saveCache(); } catch (e) {}
+        flashSaveBtn(btnId, '✓ 已存');
+      }
+
+      function onFailCommon(err) {
+        clearTimeout(_mWatchdogs[key]);
+        _mSavingKeys[key] = false;
+        const msg = (err && err.message) ? err.message : String(err || '网络中断');
+        showLavToastM('⚠️ 未传上云端（已暂存本地重试）：' + msg, true);
+      }
+
+      if (rec.kind === 'note') {
+        google.script.run.withSuccessHandler(onSavedCommon).withFailureHandler(onFailCommon).saveNote(payloadCopy);
+      } else {
+        google.script.run.withSuccessHandler(onSavedCommon).withFailureHandler(onFailCommon).saveCard(payloadCopy);
       }
     }
 
     function silentAutoSaveMobile(forceFlush) {
       if (_mManualLock && !forceFlush) return;
       snapshotCurrentDraftNow();
-      Object.keys(_pendingDrafts).forEach(function(k) {
-        flushSingleDraftM(k, !!forceFlush);
-      });
+      Object.keys(_pendingDrafts).forEach(function(k) { flushSingleDraftM(k, !!forceFlush); });
     }
 
     function scheduleMobileAutoSave(e) {
       const tid = e && e.target ? e.target.id : '';
       if (tid === 'mcNewSub' || tid === 'mcNewCk' || tid === 'mcCardNoteSearchInp' || tid === 'mnLinkSearchInp' || tid === 'dipSearchInpM' || tid === 'mFloatMemoSearch') return;
+      if (e && e.currentTarget) {
+        if (e.currentTarget.id === 'mNoteOverlay' && state.noteEditMode) _mNoteDirty = true;
+        if (e.currentTarget.id === 'mCardOverlay' && state.cardEditMode) _mCardDirty = true;
+      } else {
+        if (isVisibleOverlayM('mNoteOverlay') && state.noteEditMode) _mNoteDirty = true;
+        if (isVisibleOverlayM('mCardOverlay') && state.cardEditMode) _mCardDirty = true;
+      }
       clearTimeout(_mDraftTimer);
       _mDraftTimer = setTimeout(snapshotCurrentDraftNow, 300);
       clearTimeout(_mCloudTimer);
@@ -2422,7 +2530,7 @@
       }
     });
 
-    // 防止云端 loadAll() 拉回旧数据覆盖未同步的本地草稿
+    // 关键修复：同步到云端更晚保存的版本时，绝不用本地旧草稿反盖云端！
     function reapplyPendingIntoStateM() {
       if (_mReapplying) return;
       const keys = Object.keys(_pendingDrafts);
@@ -2432,20 +2540,28 @@
         keys.forEach(function(k) {
           const rec = _pendingDrafts[k];
           if (!rec || !rec.payload) return;
+          const serverRec = getServerRecM(rec.kind, rec.id);
+          const serverTs = serverRec ? (Number(serverRec.updatedTs) || 0) : 0;
+          const baseTs = Number(rec.baseUpdatedTs) || 0;
+
+          if (serverRec && serverTs > baseTs) {
+            // 云端已经有了更新版本，立即让位，不遮挡云端新内容
+            if (isDifferentFromServerM(rec.kind, rec.payload, serverRec)) {
+              saveConflictBackupM(rec.kind, rec.payload);
+              showLavToastM('⚠️ 云端已有更新版本，已显示云端版（本地草稿已另存备份）', true);
+            }
+            removePendingDraftM(k, rec.ver);
+            return;
+          }
+
           if (rec.kind === 'note') {
             const idx = (state.notes || []).findIndex(function(x) { return String(x.id).trim() === String(rec.id).trim(); });
-            if (idx >= 0) {
-              state.notes[idx] = Object.assign({}, state.notes[idx], rec.payload, { updatedAt: '待同步' });
-            } else {
-              state.notes.unshift(Object.assign({ updatedAt: '待同步' }, rec.payload));
-            }
+            if (idx >= 0) state.notes[idx] = Object.assign({}, state.notes[idx], rec.payload, { updatedAt: '待同步' });
+            else state.notes.unshift(Object.assign({ updatedAt: '待同步' }, rec.payload));
           } else if (rec.kind === 'card') {
             const idx = (state.cards || []).findIndex(function(x) { return String(x.id).trim() === String(rec.id).trim(); });
-            if (idx >= 0) {
-              state.cards[idx] = Object.assign({}, state.cards[idx], rec.payload, { updatedAt: '待同步' });
-            } else if (typeof upsertLocalCard === 'function') {
-              upsertLocalCard(Object.assign({ progress: (rec.extra && rec.extra.pct) || 0, updatedAt: '待同步' }, rec.payload));
-            }
+            if (idx >= 0) state.cards[idx] = Object.assign({}, state.cards[idx], rec.payload, { updatedAt: '待同步' });
+            else if (typeof upsertLocalCard === 'function') upsertLocalCard(Object.assign({ progress: (rec.extra && rec.extra.pct) || 0, updatedAt: '待同步' }, rec.payload));
           }
         });
       } finally {
@@ -2468,7 +2584,6 @@
       };
     }
 
-    // 切后台、锁屏、重新联网时自动保存与重试
     function emergencyFlushOnLeave() {
       clearTimeout(_mDraftTimer);
       clearTimeout(_mCloudTimer);
@@ -2486,43 +2601,49 @@
       if (navigator.onLine && Object.keys(_pendingDrafts).length > 0) {
         Object.keys(_pendingDrafts).forEach(function(k) { flushSingleDraftM(k, false); });
       }
-    }, 8000);
+    }, 10000);
 
-    // 启动时从 IndexedDB 与 localStorage 合并恢复所有未同步草稿（云端确认前绝不删除）
+    // 启动：立刻清除旧版 v1 僵尸草稿；仅恢复带合法 baseUpdatedTs 的 v2/IDB 草稿
     (async function recoverPendingMobileDraftsAndSession() {
+      try {
+        localStorage.removeItem('lavender_draft_note_v1');
+        localStorage.removeItem('lavender_draft_card_v1');
+      } catch (e) {}
+
       let restoredNoteId = '', restoredCardId = '';
       function adoptRecord(rec) {
         if (!rec || !rec.payload || !rec.id) return;
+        // 丢弃没有 baseUpdatedTs 的旧式无版本草稿，杜绝再次覆盖云端
+        if (rec.baseUpdatedTs === undefined && rec.payload.baseUpdatedTs === undefined) {
+          idbDelM(rec.key || (rec.kind + ':' + rec.id));
+          return;
+        }
         const key = rec.key || (rec.kind + ':' + rec.id);
         const existing = _pendingDrafts[key];
+        const baseTs = Number(rec.baseUpdatedTs !== undefined ? rec.baseUpdatedTs : rec.payload.baseUpdatedTs) || 0;
+        const serverRec = getServerRecM(rec.kind, rec.id);
+        if (serverRec && (Number(serverRec.updatedTs) || 0) > baseTs) {
+          idbDelM(key);
+          return;
+        }
         if (!existing || (Number(rec.ts) || 0) > (Number(existing.ts) || 0)) {
-          _pendingDrafts[key] = Object.assign({ key: key, ver: ++_mDraftSeq }, rec, { ver: ++_mDraftSeq });
+          _pendingDrafts[key] = Object.assign({ key: key, ver: ++_mDraftSeq, baseUpdatedTs: baseTs }, rec, { ver: ++_mDraftSeq, baseUpdatedTs: baseTs });
           if (rec.kind === 'note') restoredNoteId = String(rec.id);
           if (rec.kind === 'card') restoredCardId = String(rec.id);
         }
       }
 
       try {
-        // 兼容旧版单条 localStorage 草稿键
-        ['lavender_draft_note_v1', 'lavender_draft_note_v2'].forEach(function(k) {
+        [DRAFT_NOTE_KEY, DRAFT_CARD_KEY].forEach(function(k) {
           const raw = localStorage.getItem(k);
           if (raw) {
             const obj = JSON.parse(raw);
-            if (obj && obj.payload && obj.id) adoptRecord({ kind: 'note', id: obj.id, ts: obj.savedTs || obj.ts || Date.now(), payload: obj.payload, extra: obj.extra || {} });
-          }
-        });
-        ['lavender_draft_card_v1', 'lavender_draft_card_v2'].forEach(function(k) {
-          const raw = localStorage.getItem(k);
-          if (raw) {
-            const obj = JSON.parse(raw);
-            if (obj && obj.payload && obj.id) adoptRecord({ kind: 'card', id: obj.id, ts: obj.savedTs || obj.ts || Date.now(), payload: obj.payload, extra: obj.extra || { pct: obj.pct || 0 } });
+            if (obj && obj.payload && obj.id) adoptRecord(obj);
           }
         });
       } catch (e) {}
-
       try {
-        const list = await idbGetAllM();
-        list.forEach(adoptRecord);
+        (await idbGetAllM()).forEach(adoptRecord);
       } catch (e) {}
 
       const pendingCount = Object.keys(_pendingDrafts).length;
@@ -2530,10 +2651,10 @@
         reapplyPendingIntoStateM();
         if (typeof renderNotes === 'function') renderNotes();
         if (typeof renderBoard === 'function') renderBoard();
-        showLavToastM('📝 已恢复 ' + pendingCount + ' 份未同步草稿，正在补传云端…', false);
+        showLavToastM('📝 已恢复 ' + pendingCount + ' 份未同步草稿，等待比对云端版本…', false);
         setTimeout(function() {
           Object.keys(_pendingDrafts).forEach(function(k) { flushSingleDraftM(k, false); });
-        }, 1200);
+        }, 2500);
       }
 
       try {
@@ -2560,42 +2681,50 @@
         clearTimeout(_mDraftTimer);
         clearTimeout(_mCloudTimer);
         snapshotCurrentDraftNow();
-        Object.keys(_pendingDrafts).forEach(function(k) { flushSingleDraftM(k, true); });
+        if ((id === 'mNoteOverlay' && _mNoteDirty) || (id === 'mCardOverlay' && _mCardDirty)) {
+          Object.keys(_pendingDrafts).forEach(function(k) { flushSingleDraftM(k, true); });
+        }
+        if (id === 'mNoteOverlay') _mNoteDirty = false;
+        if (id === 'mCardOverlay') _mCardDirty = false;
       }
       _origCloseOverlay_as(id);
       saveActiveEditSession();
     };
 
-    // 手动点保存时先保草稿，不提前删掉；等云端真正返回成功后再清
-    const _origSubmitNote_as = submitNote;
+    // 手动点 💾 保存也统一走带 baseUpdatedTs 校验的通道，避免双写和绕过版本锁
     submitNote = function() {
       clearTimeout(_mDraftTimer);
       clearTimeout(_mCloudTimer);
+      if (!_mNoteDirty) {
+        const id = (document.getElementById('mnId')?.value || '').trim();
+        if (!id || !_pendingDrafts['note:' + id]) {
+          flashSaveBtn('mnSaveBtn', '✓ 已存');
+          return;
+        }
+      }
       snapshotCurrentDraftNow();
-      _origSubmitNote_as();
+      const nid = (document.getElementById('mnId')?.value || '').trim();
+      if (nid && _pendingDrafts['note:' + nid]) flushSingleDraftM('note:' + nid, true);
       saveActiveEditSession();
-      setTimeout(function() {
-        Object.keys(_pendingDrafts).forEach(function(k) {
-          if (_pendingDrafts[k].kind === 'note') flushSingleDraftM(k, false);
-        });
-      }, 600);
     };
 
-    const _origSubmitCard_as = submitCard;
     submitCard = function() {
       clearTimeout(_mDraftTimer);
       clearTimeout(_mCloudTimer);
       if (_mManualLock) return;
       _mManualLock = true;
-      setTimeout(function() { _mManualLock = false; }, 800);
+      setTimeout(function() { _mManualLock = false; }, 600);
+      if (!_mCardDirty) {
+        const id = (document.getElementById('mcId')?.value || '').trim();
+        if (!id || !_pendingDrafts['card:' + id]) {
+          flashSaveBtn('mcSaveBtn', '✓ 已存');
+          return;
+        }
+      }
       snapshotCurrentDraftNow();
-      _origSubmitCard_as();
+      const cid = (document.getElementById('mcId')?.value || '').trim();
+      if (cid && _pendingDrafts['card:' + cid]) flushSingleDraftM('card:' + cid, true);
       saveActiveEditSession();
-      setTimeout(function() {
-        Object.keys(_pendingDrafts).forEach(function(k) {
-          if (_pendingDrafts[k].kind === 'card') flushSingleDraftM(k, false);
-        });
-      }, 600);
     };
 
     /* ========== 手机版快捷跳转：Calendar / Tasks / Drive ========== */
