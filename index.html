@@ -2068,14 +2068,17 @@
       state.editingChecklist.splice(to, 0, moved);
       renderCkList();
     }
-   /* ========== 手机版：updatedTs 版本锁同步 + 清旧 v1 僵尸草稿 + 严格 dirty 防误写 ========== */
+   /* ========== 手机版：updatedTs 版本锁同步 + 真实字段差异检测 + 保存成功退出编辑态 ========== */
     let _mDraftTimer = null, _mCloudTimer = null, _mManualLock = false, _mDraftSeq = 0;
     let _mReapplying = false, _mQuotaWarned = false;
     let _mNoteDirty = false, _mCardDirty = false;
-    const _mBaseTsMap = {};        // key: 'note:<id>' 或 'card:<id>' -> 打开时记录的云端 updatedTs
-    const _mBackedConflicts = {};  // 防止同一份冲突重复创建备份
+    let _mNoteBaselineSig = '', _mCardBaselineSig = '';
+    const _mBaseTsMap = {};
+    const _mBackedConflicts = {};
     const _pendingDrafts = {};
     const _mSavingKeys = {};
+    const _mInFlightVer = {};
+    const _mExitAfterSave = {};
     const _mWatchdogs = {};
     const DRAFT_NOTE_KEY = 'lavender_draft_note_v2';
     const DRAFT_CARD_KEY = 'lavender_draft_card_v2';
@@ -2095,7 +2098,7 @@
       el.textContent = msg;
       el.style.display = 'block';
       clearTimeout(el._hideT);
-      el._hideT = setTimeout(function() { el.style.display = 'none'; }, isError ? 5500 : 2200);
+      el._hideT = setTimeout(function() { el.style.display = 'none'; }, isError ? 5500 : 2400);
     }
 
     const LAV_IDB_NAME = 'lavender_drafts_db_v1';
@@ -2170,15 +2173,50 @@
       return arr.find(function(x) { return String(x.id || '').trim() === clean; }) || null;
     }
 
+    function computeNoteSigM(p) {
+      if (!p) return '';
+      return JSON.stringify({
+        t: String(p.title || '').trim(),
+        c: String(p.content || ''),
+        col: String(p.color || '#ffffff'),
+        pin: !!p.pinned,
+        tag: String(p.tag || ''),
+        arc: !!p.archived
+      });
+    }
+
+    function computeCardSigM(p) {
+      if (!p) return '';
+      return JSON.stringify({
+        pid: String(p.parentId || ''),
+        cat: String(p.category || '目标'),
+        sub: String(p.subType || '').trim(),
+        t: String(p.title || '').trim(),
+        st: String(p.status || '待办'),
+        cur: Number(p.currentVal) || 0,
+        tar: (p.targetVal === 0 || p.targetVal === '0') ? 0 : (Number(p.targetVal) || 100),
+        u: String(p.unit || '%'),
+        sd: String(p.startDate || ''),
+        dd: String(p.dueDate || ''),
+        lk: String(p.linkUrl || ''),
+        n: String(p.note || ''),
+        col: String(p.color || ''),
+        ck: String(p.checklist || '')
+      });
+    }
+
     function isDifferentFromServerM(kind, payload, serverRec) {
       if (!payload || !serverRec) return true;
-      if (kind === 'note') {
-        return String(payload.title || '').trim() !== String(serverRec.title || '').trim() ||
-               String(payload.content || '') !== String(serverRec.content || '');
-      }
-      return String(payload.title || '').trim() !== String(serverRec.title || '').trim() ||
-             String(payload.note || '') !== String(serverRec.note || '') ||
-             String(payload.checklist || '') !== String(serverRec.checklist || '');
+      return kind === 'note'
+        ? computeNoteSigM(payload) !== computeNoteSigM(serverRec)
+        : computeCardSigM(payload) !== computeCardSigM(serverRec);
+    }
+
+    function restoreSaveBtnM(btnId) {
+      const btn = document.getElementById(btnId);
+      if (!btn) return;
+      btn.disabled = false;
+      btn.textContent = '💾';
     }
 
     function saveConflictBackupM(kind, payload) {
@@ -2216,15 +2254,124 @@
       }
     }
 
-    // 捕获打开瞬间的云端版本号，并重置 dirty（不按编辑绝不会触发写入）
+    function buildNotePayloadFromUI(allowGenId) {
+      const canGen = (allowGenId !== false);
+      const title = (document.getElementById('mnTitle')?.value || '').trim();
+      const content = serializeEditorContent('note');
+      if (!title && !content) return null;
+      const idEl = document.getElementById('mnId');
+      let finalId = ((idEl && idEl.value) || '').trim();
+      if (!finalId || finalId.indexOf('temp_') === 0) {
+        if (canGen) {
+          finalId = 'n_' + Date.now() + '_' + Math.floor(Math.random() * 100);
+          if (idEl) idEl.value = finalId;
+          _mBaseTsMap['note:' + finalId] = 0;
+        } else {
+          finalId = '';
+        }
+      }
+      const baseTs = finalId
+        ? (_mBaseTsMap['note:' + finalId] !== undefined ? _mBaseTsMap['note:' + finalId] : ((getServerRecM('note', finalId) || {}).updatedTs || 0))
+        : 0;
+      const cid = document.getElementById('mnCardId')?.value || '';
+      const pnid = document.getElementById('mnParentNoteId')?.value || '';
+      const rawTag = (document.getElementById('mnTag')?.value || '').trim();
+      const tagVal = cid ? ('__CARD__:' + cid + (rawTag ? ('::' + rawTag) : '')) : (pnid ? ('__SUBNOTE__:' + pnid) : (window._editingShelfNote ? ('__SHELF__:' + rawTag) : rawTag));
+      return {
+        id: finalId, cid: cid, pnid: pnid,
+        payload: {
+          id: finalId, title: title || '无标题', content: content,
+          color: state.editingNoteColor || '#ffffff',
+          pinned: !!document.getElementById('mnPinned')?.checked,
+          tag: tagVal, archived: document.getElementById('mnArchived')?.value === '1',
+          baseUpdatedTs: Number(baseTs) || 0
+        }
+      };
+    }
+
+    function buildCardPayloadFromUI(allowGenId) {
+      const canGen = (allowGenId !== false);
+      const title = (document.getElementById('mcTitle')?.value || '').trim();
+      const content = serializeEditorContent('card');
+      const hasCk = !!(state.editingChecklist && state.editingChecklist.length > 0);
+      if (!title && !content && !hasCk) return null;
+      const ckStr = (state.editingProgMode === 'checklist' && hasCk) ? JSON.stringify(state.editingChecklist) : '';
+      const curVal = Number(document.getElementById('mcCur')?.value) || 0;
+      const tarRaw = document.getElementById('mcTar')?.value;
+      const tarVal = (tarRaw === '0') ? 0 : (Number(tarRaw) || 100);
+      let pct = tarVal > 0 ? Math.min(100, Math.max(0, Math.round((curVal / tarVal) * 100))) : 0;
+      if (ckStr && hasCk) {
+        const active = state.editingChecklist.filter(function(x) { return !x.canceled; });
+        pct = active.length ? Math.round((active.filter(function(x) { return x.done; }).length / active.length) * 100) : 0;
+      }
+      const allLinks = (state.editingLinks || []).slice();
+      const pidVal = (document.getElementById('mcParentId')?.value || '').trim();
+      const coverUrl = pidVal ? '' : (document.getElementById('mcCoverUrl')?.value || '').trim();
+      if (coverUrl) allLinks.push({ type: '__cover', url: coverUrl });
+      const hpCb = document.getElementById('mcHideProg');
+      if (hpCb && hpCb.checked && !allLinks.some(function(x) { return x.type === '__hideProg'; })) {
+        allLinks.push({ type: '__hideProg' });
+      }
+      const idEl = document.getElementById('mcId');
+      let finalId = ((idEl && idEl.value) || '').trim();
+      if (!finalId || finalId.indexOf('temp_') === 0) {
+        if (canGen) {
+          finalId = 'c_' + Date.now() + '_' + Math.floor(Math.random() * 100);
+          if (idEl) idEl.value = finalId;
+          _mBaseTsMap['card:' + finalId] = 0;
+        } else {
+          finalId = '';
+        }
+      }
+      const baseTs = finalId
+        ? (_mBaseTsMap['card:' + finalId] !== undefined ? _mBaseTsMap['card:' + finalId] : ((getServerRecM('card', finalId) || {}).updatedTs || 0))
+        : 0;
+      const parentId = (finalId && pidVal === finalId) ? '' : pidVal;
+      return {
+        id: finalId, pct: pct,
+        payload: {
+          id: finalId, parentId: parentId,
+          category: document.getElementById('mcCat')?.value || '目标',
+          subType: (document.getElementById('mcSubType')?.value || '').trim(),
+          title: title || '未命名卡片', status: document.getElementById('mcStatus')?.value || '待办',
+          currentVal: curVal, targetVal: tarVal, unit: '%',
+          startDate: document.getElementById('mcStart')?.value || '', dueDate: document.getElementById('mcDue')?.value || '',
+          linkUrl: allLinks.length ? JSON.stringify(allLinks) : '',
+          note: content, color: state.editingCardColor || '', checklist: ckStr,
+          baseUpdatedTs: Number(baseTs) || 0
+        }
+      };
+    }
+
+    function refreshDirtyFromDiffM(kind) {
+      if (kind === 'note' && isVisibleOverlayM('mNoteOverlay') && state.noteEditMode) {
+        const d = buildNotePayloadFromUI(false);
+        _mNoteDirty = !!d && (computeNoteSigM(d.payload) !== _mNoteBaselineSig);
+        return _mNoteDirty;
+      }
+      if (kind === 'card' && isVisibleOverlayM('mCardOverlay') && state.cardEditMode) {
+        const d = buildCardPayloadFromUI(false);
+        _mCardDirty = !!d && (computeCardSigM(d.payload) !== _mCardBaselineSig);
+        return _mCardDirty;
+      }
+      return false;
+    }
+
+    // 捕获打开瞬间的云端版本号与表单快照，不改内容绝不误触发写入
     if (typeof window.openNoteOverlay === 'function') {
       const _origOpenNote_ts = window.openNoteOverlay;
       window.openNoteOverlay = function() {
         _origOpenNote_ts.apply(this, arguments);
         const nid = (document.getElementById('mnId')?.value || arguments[0] || '').trim();
         const rec = nid ? getServerRecM('note', nid) : null;
-        if (nid) _mBaseTsMap['note:' + nid] = rec ? (Number(rec.updatedTs) || 0) : 0;
+        if (nid) {
+          _mBaseTsMap['note:' + nid] = rec ? (Number(rec.updatedTs) || 0) : 0;
+          delete _mExitAfterSave['note:' + nid];
+        }
+        const snap = buildNotePayloadFromUI(false);
+        _mNoteBaselineSig = snap ? computeNoteSigM(snap.payload) : '';
         _mNoteDirty = false;
+        restoreSaveBtnM('mnSaveBtn');
       };
     }
     if (typeof window.openCardOverlay === 'function') {
@@ -2233,9 +2380,40 @@
         _origOpenCard_ts.apply(this, arguments);
         const cid = (document.getElementById('mcId')?.value || arguments[0] || '').trim();
         const rec = cid ? getServerRecM('card', cid) : null;
-        if (cid) _mBaseTsMap['card:' + cid] = rec ? (Number(rec.updatedTs) || 0) : 0;
+        if (cid) {
+          _mBaseTsMap['card:' + cid] = rec ? (Number(rec.updatedTs) || 0) : 0;
+          delete _mExitAfterSave['card:' + cid];
+        }
+        const snap = buildCardPayloadFromUI(false);
+        _mCardBaselineSig = snap ? computeCardSigM(snap.payload) : '';
         _mCardDirty = false;
+        restoreSaveBtnM('mcSaveBtn');
       };
+    }
+
+    function exitEditModeAfterSaveM(kind, recId, saved, extra) {
+      if (kind === 'note') {
+        const curId = (document.getElementById('mnId')?.value || '').trim();
+        const targetId = (saved && saved.id) || recId;
+        if (!targetId || !isVisibleOverlayM('mNoteOverlay') || (curId && curId !== recId && curId !== targetId)) return;
+        let cid = (extra && extra.cid) || (document.getElementById('mnCardId')?.value || '');
+        let pnid = (extra && extra.pnid) || (document.getElementById('mnParentNoteId')?.value || '');
+        const tagStr = String((saved && saved.tag) || '');
+        if (tagStr.indexOf('__CARD__:') === 0) { cid = tagStr.slice(9).split('::')[0]; pnid = ''; }
+        else if (tagStr.indexOf('__SUBNOTE__:') === 0) { pnid = tagStr.slice(12).trim(); cid = ''; }
+        if (typeof window.openNoteOverlay === 'function') {
+          window.openNoteOverlay(targetId, false, cid, pnid);
+        }
+      } else {
+        const curId = (document.getElementById('mcId')?.value || '').trim();
+        const targetId = (saved && saved.id) || recId;
+        if (!targetId || !isVisibleOverlayM('mCardOverlay') || (curId && curId !== recId && curId !== targetId)) return;
+        const pid = (saved && saved.parentId !== undefined) ? (saved.parentId || '') : (document.getElementById('mcParentId')?.value || '');
+        if (typeof window.openCardOverlay === 'function') {
+          window.openCardOverlay(targetId, pid, false);
+        }
+      }
+      saveActiveEditSession();
     }
 
     function savePendingDraftM(kind, id, payload, extra) {
@@ -2302,86 +2480,10 @@
       } catch (e) {}
     }
 
-    function buildNotePayloadFromUI() {
-      const title = (document.getElementById('mnTitle')?.value || '').trim();
-      const content = serializeEditorContent('note');
-      if (!title && !content) return null;
-      const idEl = document.getElementById('mnId');
-      let finalId = ((idEl && idEl.value) || '').trim();
-      if (!finalId || finalId.indexOf('temp_') === 0) {
-        finalId = 'n_' + Date.now() + '_' + Math.floor(Math.random() * 100);
-        if (idEl) idEl.value = finalId;
-        _mBaseTsMap['note:' + finalId] = 0;
-      }
-      const key = 'note:' + finalId;
-      const baseTs = _mBaseTsMap[key] !== undefined ? _mBaseTsMap[key] : ((getServerRecM('note', finalId) || {}).updatedTs || 0);
-      const cid = document.getElementById('mnCardId')?.value || '';
-      const pnid = document.getElementById('mnParentNoteId')?.value || '';
-      const rawTag = (document.getElementById('mnTag')?.value || '').trim();
-      const tagVal = cid ? ('__CARD__:' + cid + (rawTag ? ('::' + rawTag) : '')) : (pnid ? ('__SUBNOTE__:' + pnid) : (window._editingShelfNote ? ('__SHELF__:' + rawTag) : rawTag));
-      return {
-        id: finalId, cid: cid, pnid: pnid,
-        payload: {
-          id: finalId, title: title || '无标题', content: content,
-          color: state.editingNoteColor || '#ffffff',
-          pinned: !!document.getElementById('mnPinned')?.checked,
-          tag: tagVal, archived: document.getElementById('mnArchived')?.value === '1',
-          baseUpdatedTs: Number(baseTs) || 0
-        }
-      };
-    }
-
-    function buildCardPayloadFromUI() {
-      const title = (document.getElementById('mcTitle')?.value || '').trim();
-      const content = serializeEditorContent('card');
-      if (!title && !content) return null;
-      const ckStr = (state.editingProgMode === 'checklist' && state.editingChecklist.length) ? JSON.stringify(state.editingChecklist) : '';
-      const curVal = Number(document.getElementById('mcCur')?.value) || 0;
-      const tarRaw = document.getElementById('mcTar')?.value;
-      const tarVal = (tarRaw === '0') ? 0 : (Number(tarRaw) || 100);
-      let pct = tarVal > 0 ? Math.min(100, Math.max(0, Math.round((curVal / tarVal) * 100))) : 0;
-      if (ckStr && state.editingChecklist.length) {
-        const active = state.editingChecklist.filter(function(x) { return !x.canceled; });
-        pct = active.length ? Math.round((active.filter(function(x) { return x.done; }).length / active.length) * 100) : 0;
-      }
-      const allLinks = (state.editingLinks || []).slice();
-      const pidVal = (document.getElementById('mcParentId')?.value || '').trim();
-      const coverUrl = pidVal ? '' : (document.getElementById('mcCoverUrl')?.value || '').trim();
-      if (coverUrl) allLinks.push({ type: '__cover', url: coverUrl });
-      const hpCb = document.getElementById('mcHideProg');
-      if (hpCb && hpCb.checked && !allLinks.some(function(x) { return x.type === '__hideProg'; })) {
-        allLinks.push({ type: '__hideProg' });
-      }
-      const idEl = document.getElementById('mcId');
-      let finalId = ((idEl && idEl.value) || '').trim();
-      if (!finalId || finalId.indexOf('temp_') === 0) {
-        finalId = 'c_' + Date.now() + '_' + Math.floor(Math.random() * 100);
-        if (idEl) idEl.value = finalId;
-        _mBaseTsMap['card:' + finalId] = 0;
-      }
-      const key = 'card:' + finalId;
-      const baseTs = _mBaseTsMap[key] !== undefined ? _mBaseTsMap[key] : ((getServerRecM('card', finalId) || {}).updatedTs || 0);
-      const parentId = (pidVal === finalId) ? '' : pidVal;
-      return {
-        id: finalId, pct: pct,
-        payload: {
-          id: finalId, parentId: parentId,
-          category: document.getElementById('mcCat')?.value || '目标',
-          subType: (document.getElementById('mcSubType')?.value || '').trim(),
-          title: title || '未命名卡片', status: document.getElementById('mcStatus')?.value || '待办',
-          currentVal: curVal, targetVal: tarVal, unit: '%',
-          startDate: document.getElementById('mcStart')?.value || '', dueDate: document.getElementById('mcDue')?.value || '',
-          linkUrl: allLinks.length ? JSON.stringify(allLinks) : '',
-          note: content, color: state.editingCardColor || '', checklist: ckStr,
-          baseUpdatedTs: Number(baseTs) || 0
-        }
-      };
-    }
-
-    // 关键修复：只有 dirty === true 时才记录草稿与上传，绝不误写未修改的旧页面
     function snapshotCurrentDraftNow() {
+      refreshDirtyFromDiffM('note');
       if (isVisibleOverlayM('mNoteOverlay') && state.noteEditMode && _mNoteDirty) {
-        const d = buildNotePayloadFromUI();
+        const d = buildNotePayloadFromUI(true);
         if (d) {
           savePendingDraftM('note', d.id, d.payload, { cid: d.cid, pnid: d.pnid });
           const localNote = Object.assign({ updatedAt: '待同步', updatedTs: d.payload.baseUpdatedTs }, d.payload);
@@ -2389,8 +2491,9 @@
           if (idx >= 0) state.notes[idx] = localNote; else state.notes.unshift(localNote);
         }
       }
+      refreshDirtyFromDiffM('card');
       if (isVisibleOverlayM('mCardOverlay') && state.cardEditMode && _mCardDirty) {
-        const d = buildCardPayloadFromUI();
+        const d = buildCardPayloadFromUI(true);
         if (d) {
           savePendingDraftM('card', d.id, d.payload, { pct: d.pct });
           if (typeof upsertLocalCard === 'function') {
@@ -2403,38 +2506,71 @@
 
     function flashSaveBtn(btnId, label) {
       const btn = document.getElementById(btnId);
-      if (!btn) return;
+      if (!btn || btn.disabled) return;
       btn.textContent = label || '✓ 已存';
       setTimeout(function() {
-        if (btn.textContent === '✓ 已存' || btn.textContent === '⏳') btn.textContent = '💾';
-      }, 1200);
+        if (btn.textContent === '✓ 已存' || btn.textContent === '⏳' || btn.textContent === '📴 本地') btn.textContent = '💾';
+      }, 1400);
     }
 
-    function flushSingleDraftM(key, force) {
+    function flushSingleDraftM(key, force, opts) {
       const rec = _pendingDrafts[key];
       if (!rec || !rec.payload) return;
-      if (!navigator.onLine) {
-        flashSaveBtn(rec.kind === 'note' ? 'mnSaveBtn' : 'mcSaveBtn', '✓ 已存');
-        return;
-      }
-      if (_mSavingKeys[key] && !force) return;
-      _mSavingKeys[key] = true;
-      clearTimeout(_mWatchdogs[key]);
-      _mWatchdogs[key] = setTimeout(function() { _mSavingKeys[key] = false; }, 15000);
+      const wantExit = !!(opts && opts.exitEditOnSuccess);
+      if (wantExit) _mExitAfterSave[key] = true;
 
-      const sentVer = rec.ver;
       const btnId = rec.kind === 'note' ? 'mnSaveBtn' : 'mcSaveBtn';
       const btn = document.getElementById(btnId);
-      if (btn && btn.textContent === '💾') btn.textContent = '⏳';
 
+      if (!navigator.onLine) {
+        if (wantExit) {
+          delete _mExitAfterSave[key];
+          restoreSaveBtnM(btnId);
+          showLavToastM('📴 当前离线，已暂存本地（联网后自动同步）', false);
+          exitEditModeAfterSaveM(rec.kind, rec.id, Object.assign({ updatedTs: rec.baseUpdatedTs }, rec.payload), rec.extra);
+        } else {
+          flashSaveBtn(btnId, '📴 本地');
+        }
+        return;
+      }
+
+      if (_mSavingKeys[key]) {
+        if (wantExit && btn) {
+          btn.textContent = '⏳';
+          btn.disabled = true;
+          showLavToastM('正在保存到云端…', false);
+        }
+        return;
+      }
+
+      _mSavingKeys[key] = true;
+      _mInFlightVer[key] = rec.ver;
+      if (btn) {
+        btn.textContent = '⏳';
+        if (_mExitAfterSave[key]) btn.disabled = true;
+      }
+      clearTimeout(_mWatchdogs[key]);
+      _mWatchdogs[key] = setTimeout(function() {
+        _mSavingKeys[key] = false;
+        delete _mInFlightVer[key];
+        restoreSaveBtnM(btnId);
+        if (_mExitAfterSave[key]) {
+          delete _mExitAfterSave[key];
+          showLavToastM('⚠️ 云端响应超时，已暂存本地，请稍后重试', true);
+        }
+      }, 15000);
+
+      const sentVer = rec.ver;
       const payloadCopy = Object.assign({}, rec.payload, { isDraftSync: true });
 
       function onSavedCommon(saved) {
         clearTimeout(_mWatchdogs[key]);
         _mSavingKeys[key] = false;
+        delete _mInFlightVer[key];
 
         if (saved && saved.conflict) {
-          // 服务端发现云端保存时间更新：拒绝覆盖，把本地版另存成「【冲突备份】」便签
+          delete _mExitAfterSave[key];
+          restoreSaveBtnM(btnId);
           removePendingDraftM(key, sentVer);
           if (rec.kind === 'note') {
             const i = (state.notes || []).findIndex(function(x) { return String(x.id).trim() === rec.id; });
@@ -2449,7 +2585,7 @@
           _mBaseTsMap[key] = Number(saved.updatedTs) || 0;
           saveConflictBackupM(rec.kind, payloadCopy);
           try { if (typeof saveCache === 'function') saveCache(); } catch (e) {}
-          showLavToastM('⚠️ 云端已有更新版本，已保留云端版；本地修改已另存「【冲突备份】」', true);
+          showLavToastM('⚠️ 云端已有更新版本，仍停留在编辑模式；本地修改已另存「【冲突备份】」', true);
           return;
         }
 
@@ -2458,7 +2594,6 @@
 
         const cur = _pendingDrafts[key];
         if (cur && cur.ver > sentVer) {
-          // 传输期间你又继续写了新内容：同步更新 baseUpdatedTs 后立刻补发最新版
           cur.baseUpdatedTs = newServerTs;
           cur.payload.baseUpdatedTs = newServerTs;
           const sRec = getServerRecM(rec.kind, rec.id);
@@ -2473,23 +2608,40 @@
             const i = (state.notes || []).findIndex(function(x) { return String(x.id).trim() === rec.id || String(x.id).trim() === String(saved.id).trim(); });
             if (i >= 0) state.notes[i] = saved; else state.notes.unshift(saved);
           }
-          if ((document.getElementById('mnId')?.value || '').trim() === rec.id) _mNoteDirty = false;
-          if (!isVisibleOverlayM('mNoteOverlay') && typeof renderNotes === 'function') renderNotes();
+          if ((document.getElementById('mnId')?.value || '').trim() === rec.id) {
+            _mNoteBaselineSig = saved ? computeNoteSigM(saved) : _mNoteBaselineSig;
+            _mNoteDirty = false;
+          }
+          if (typeof renderNotes === 'function') renderNotes();
           if (rec.extra && rec.extra.cid && typeof renderCardChildNotes === 'function') renderCardChildNotes(rec.extra.cid);
         } else {
           if (saved && saved.id && typeof upsertLocalCard === 'function') upsertLocalCard(saved);
-          if ((document.getElementById('mcId')?.value || '').trim() === rec.id) _mCardDirty = false;
-          if (!isVisibleOverlayM('mCardOverlay') && typeof renderBoard === 'function') renderBoard();
+          if ((document.getElementById('mcId')?.value || '').trim() === rec.id) {
+            _mCardBaselineSig = saved ? computeCardSigM(saved) : _mCardBaselineSig;
+            _mCardDirty = false;
+          }
+          if (typeof renderBoard === 'function') renderBoard();
         }
         try { if (typeof saveCache === 'function') saveCache(); } catch (e) {}
-        flashSaveBtn(btnId, '✓ 已存');
+        restoreSaveBtnM(btnId);
+
+        if (_mExitAfterSave[key]) {
+          delete _mExitAfterSave[key];
+          exitEditModeAfterSaveM(rec.kind, rec.id, saved || rec.payload, rec.extra);
+          showLavToastM('✓ 已保存到云端', false);
+        } else {
+          flashSaveBtn(btnId, '✓ 已存');
+        }
       }
 
       function onFailCommon(err) {
         clearTimeout(_mWatchdogs[key]);
         _mSavingKeys[key] = false;
+        delete _mInFlightVer[key];
+        delete _mExitAfterSave[key];
+        restoreSaveBtnM(btnId);
         const msg = (err && err.message) ? err.message : String(err || '网络中断');
-        showLavToastM('⚠️ 未传上云端（已暂存本地重试）：' + msg, true);
+        showLavToastM('⚠️ 云端保存失败（仍停留在编辑模式，已暂存本地）：' + msg, true);
       }
 
       if (rec.kind === 'note') {
@@ -2505,15 +2657,14 @@
       Object.keys(_pendingDrafts).forEach(function(k) { flushSingleDraftM(k, !!forceFlush); });
     }
 
-    function scheduleMobileAutoSave(e) {
-      const tid = e && e.target ? e.target.id : '';
-      if (tid === 'mcNewSub' || tid === 'mcNewCk' || tid === 'mcCardNoteSearchInp' || tid === 'mnLinkSearchInp' || tid === 'dipSearchInpM' || tid === 'mFloatMemoSearch') return;
-      if (e && e.currentTarget) {
-        if (e.currentTarget.id === 'mNoteOverlay' && state.noteEditMode) _mNoteDirty = true;
-        if (e.currentTarget.id === 'mCardOverlay' && state.cardEditMode) _mCardDirty = true;
-      } else {
-        if (isVisibleOverlayM('mNoteOverlay') && state.noteEditMode) _mNoteDirty = true;
-        if (isVisibleOverlayM('mCardOverlay') && state.cardEditMode) _mCardDirty = true;
+    function checkAndScheduleSaveM(kind) {
+      const dirty = refreshDirtyFromDiffM(kind);
+      if (!dirty) return;
+      const curId = (document.getElementById(kind === 'note' ? 'mnId' : 'mcId')?.value || '').trim();
+      const key = curId ? (kind + ':' + curId) : '';
+      if (key && _mExitAfterSave[key]) {
+        delete _mExitAfterSave[key];
+        restoreSaveBtnM(kind === 'note' ? 'mnSaveBtn' : 'mcSaveBtn');
       }
       clearTimeout(_mDraftTimer);
       _mDraftTimer = setTimeout(snapshotCurrentDraftNow, 300);
@@ -2523,14 +2674,30 @@
 
     ['mNoteOverlay', 'mCardOverlay'].forEach(function(id) {
       const el = document.getElementById(id);
-      if (el) {
-        el.addEventListener('input', scheduleMobileAutoSave);
-        el.addEventListener('change', scheduleMobileAutoSave);
-        el.addEventListener('compositionend', scheduleMobileAutoSave);
+      if (!el) return;
+      const kind = (id === 'mNoteOverlay') ? 'note' : 'card';
+
+      function onEditEvt(e) {
+        const tid = e && e.target ? e.target.id : '';
+        if (tid === 'mcNewSub' || tid === 'mcNewCk' || tid === 'mcCardNoteSearchInp' || tid === 'mnLinkSearchInp' || tid === 'dipSearchInpM' || tid === 'mFloatMemoSearch') return;
+        checkAndScheduleSaveM(kind);
       }
+      el.addEventListener('input', onEditEvt);
+      el.addEventListener('change', onEditEvt);
+      el.addEventListener('compositionend', onEditEvt);
+      // 捕获点击「+ 添加步骤 / × / ⊘ / ↑ / ↓ / 关联日历 / 换色 / 格式化」等无 input 事件的操作
+      el.addEventListener('click', function(e) {
+        const t = e && e.target;
+        if (t && t.closest && t.closest('#mnSaveBtn, #mcSaveBtn, [onclick*="closeOverlay"]')) return;
+        setTimeout(function() { checkAndScheduleSaveM(kind); }, 80);
+      });
+      el.addEventListener('keyup', function(e) {
+        if (e.key === 'Enter' && e.target && e.target.id === 'mcNewCk') {
+          setTimeout(function() { checkAndScheduleSaveM('card'); }, 80);
+        }
+      });
     });
 
-    // 关键修复：同步到云端更晚保存的版本时，绝不用本地旧草稿反盖云端！
     function reapplyPendingIntoStateM() {
       if (_mReapplying) return;
       const keys = Object.keys(_pendingDrafts);
@@ -2545,7 +2712,6 @@
           const baseTs = Number(rec.baseUpdatedTs) || 0;
 
           if (serverRec && serverTs > baseTs) {
-            // 云端已经有了更新版本，立即让位，不遮挡云端新内容
             if (isDifferentFromServerM(rec.kind, rec.payload, serverRec)) {
               saveConflictBackupM(rec.kind, rec.payload);
               showLavToastM('⚠️ 云端已有更新版本，已显示云端版（本地草稿已另存备份）', true);
@@ -2603,7 +2769,6 @@
       }
     }, 10000);
 
-    // 启动：立刻清除旧版 v1 僵尸草稿；仅恢复带合法 baseUpdatedTs 的 v2/IDB 草稿
     (async function recoverPendingMobileDraftsAndSession() {
       try {
         localStorage.removeItem('lavender_draft_note_v1');
@@ -2613,7 +2778,6 @@
       let restoredNoteId = '', restoredCardId = '';
       function adoptRecord(rec) {
         if (!rec || !rec.payload || !rec.id) return;
-        // 丢弃没有 baseUpdatedTs 的旧式无版本草稿，杜绝再次覆盖云端
         if (rec.baseUpdatedTs === undefined && rec.payload.baseUpdatedTs === undefined) {
           idbDelM(rec.key || (rec.kind + ':' + rec.id));
           return;
@@ -2681,8 +2845,10 @@
         clearTimeout(_mDraftTimer);
         clearTimeout(_mCloudTimer);
         snapshotCurrentDraftNow();
-        if ((id === 'mNoteOverlay' && _mNoteDirty) || (id === 'mCardOverlay' && _mCardDirty)) {
-          Object.keys(_pendingDrafts).forEach(function(k) { flushSingleDraftM(k, true); });
+        const kind = (id === 'mNoteOverlay') ? 'note' : 'card';
+        const curId = (document.getElementById(kind === 'note' ? 'mnId' : 'mcId')?.value || '').trim();
+        if (curId && _pendingDrafts[kind + ':' + curId]) {
+          flushSingleDraftM(kind + ':' + curId, true);
         }
         if (id === 'mNoteOverlay') _mNoteDirty = false;
         if (id === 'mCardOverlay') _mCardDirty = false;
@@ -2691,20 +2857,35 @@
       saveActiveEditSession();
     };
 
-    // 手动点 💾 保存也统一走带 baseUpdatedTs 校验的通道，避免双写和绕过版本锁
     submitNote = function() {
       clearTimeout(_mDraftTimer);
       clearTimeout(_mCloudTimer);
-      if (!_mNoteDirty) {
-        const id = (document.getElementById('mnId')?.value || '').trim();
-        if (!id || !_pendingDrafts['note:' + id]) {
-          flashSaveBtn('mnSaveBtn', '✓ 已存');
+      refreshDirtyFromDiffM('note');
+      const curId = (document.getElementById('mnId')?.value || '').trim();
+      const hasPending = !!(curId && _pendingDrafts['note:' + curId]);
+
+      if (!_mNoteDirty && !hasPending) {
+        if (!curId) {
+          showLavToastM('请先填写标题或内容', false);
           return;
         }
+        restoreSaveBtnM('mnSaveBtn');
+        exitEditModeAfterSaveM('note', curId, getServerRecM('note', curId) || { id: curId }, {
+          cid: document.getElementById('mnCardId')?.value || '',
+          pnid: document.getElementById('mnParentNoteId')?.value || ''
+        });
+        showLavToastM('✓ 已保存（无新增修改）', false);
+        return;
       }
+
       snapshotCurrentDraftNow();
       const nid = (document.getElementById('mnId')?.value || '').trim();
-      if (nid && _pendingDrafts['note:' + nid]) flushSingleDraftM('note:' + nid, true);
+      if (nid && _pendingDrafts['note:' + nid]) {
+        if (navigator.onLine) showLavToastM('正在保存到云端…', false);
+        flushSingleDraftM('note:' + nid, true, { exitEditOnSuccess: true });
+      } else {
+        showLavToastM('请先填写标题或内容', false);
+      }
       saveActiveEditSession();
     };
 
@@ -2714,16 +2895,30 @@
       if (_mManualLock) return;
       _mManualLock = true;
       setTimeout(function() { _mManualLock = false; }, 600);
-      if (!_mCardDirty) {
-        const id = (document.getElementById('mcId')?.value || '').trim();
-        if (!id || !_pendingDrafts['card:' + id]) {
-          flashSaveBtn('mcSaveBtn', '✓ 已存');
+
+      refreshDirtyFromDiffM('card');
+      const curId = (document.getElementById('mcId')?.value || '').trim();
+      const hasPending = !!(curId && _pendingDrafts['card:' + curId]);
+
+      if (!_mCardDirty && !hasPending) {
+        if (!curId) {
+          showLavToastM('请先填写标题、内容或步骤', false);
           return;
         }
+        restoreSaveBtnM('mcSaveBtn');
+        exitEditModeAfterSaveM('card', curId, getServerRecM('card', curId) || { id: curId }, {});
+        showLavToastM('✓ 已保存（无新增修改）', false);
+        return;
       }
+
       snapshotCurrentDraftNow();
       const cid = (document.getElementById('mcId')?.value || '').trim();
-      if (cid && _pendingDrafts['card:' + cid]) flushSingleDraftM('card:' + cid, true);
+      if (cid && _pendingDrafts['card:' + cid]) {
+        if (navigator.onLine) showLavToastM('正在保存到云端…', false);
+        flushSingleDraftM('card:' + cid, true, { exitEditOnSuccess: true });
+      } else {
+        showLavToastM('请先填写标题、内容或步骤', false);
+      }
       saveActiveEditSession();
     };
 
