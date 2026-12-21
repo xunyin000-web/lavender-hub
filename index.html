@@ -8230,6 +8230,302 @@
         injectIndentBtns('card');
       }, 450);
     })();
+    /* ========== 手机版：打字时格式编辑栏自动悬浮在键盘正上方（单行横滑不收键盘） ========== */
+    (function setupMobileKeyboardToolbarDock() {
+      const oldSt = document.getElementById('wfKbDockStyleM');
+      if (oldSt) oldSt.remove();
+      const st = document.createElement('style');
+      st.id = 'wfKbDockStyleM';
+      st.textContent =
+        '.wf-kb-hide-nav { display:none !important; }' +
+        'body.wf-kb-toolbar-active #mnOutliner,' +
+        'body.wf-kb-toolbar-active #mcOutliner,' +
+        'body.wf-kb-toolbar-active #mnArticle,' +
+        'body.wf-kb-toolbar-active #mcArticle { padding-bottom:76px !important; }' +
+        '#mNoteOverlay.wf-kb-docking-ov,' +
+        '#mCardOverlay.wf-kb-docking-ov { bottom:0 !important; transform:none !important; }' +
+        '.rt-toolbar.wf-kb-docked {' +
+          'position:fixed !important; left:0 !important; right:0 !important; bottom:0;' +
+          'width:100% !important; max-width:100vw !important; margin:0 !important;' +
+          'padding:7px 10px !important; border-radius:12px 12px 0 0 !important;' +
+          'border:none !important; border-top:1px solid #d5daf5 !important;' +
+          'background:rgba(255,255,255,0.97) !important;' +
+          'backdrop-filter:blur(8px); -webkit-backdrop-filter:blur(8px);' +
+          'box-shadow:0 -4px 16px rgba(45,52,105,0.14) !important;' +
+          'z-index:99990 !important;' +
+          'display:flex !important; flex-direction:row !important; flex-wrap:nowrap !important;' +
+          'align-items:center !important; gap:6px !important;' +
+          'overflow-x:auto !important; overflow-y:hidden !important;' +
+          '-webkit-overflow-scrolling:touch; box-sizing:border-box !important; scrollbar-width:none;' +
+        '}' +
+        '.rt-toolbar.wf-kb-docked::-webkit-scrollbar { display:none; }' +
+        '.rt-toolbar.wf-kb-docked > * { flex-shrink:0 !important; }' +
+        '.rt-toolbar.wf-kb-docked .wf-dock-row {' +
+          'display:inline-flex !important; flex-direction:row !important; flex-wrap:nowrap !important;' +
+          'align-items:center !important; gap:5px !important; width:auto !important;' +
+          'margin:0 !important; padding:0 !important; border-top:none !important; border-bottom:none !important;' +
+          'flex:0 0 auto !important;' +
+        '}' +
+        '.rt-toolbar.wf-kb-docked .wf-dock-row + .wf-dock-row {' +
+          'border-left:1px solid #d9def2 !important; padding-left:8px !important; margin-left:2px !important;' +
+        '}' +
+        '.rt-toolbar.wf-kb-docked hr,' +
+        '.rt-toolbar.wf-kb-docked .rt-divider,' +
+        '.rt-toolbar.wf-kb-docked .wf-dock-divider { display:none !important; }' +
+        '.rt-toolbar.wf-kb-docked .wf-m-indent-group {' +
+          'order:-1 !important; margin-left:0 !important; margin-right:2px !important;' +
+          'padding-left:0 !important; padding-right:6px !important;' +
+          'border-left:none !important; border-right:1px solid #d9def2 !important; flex-shrink:0 !important;' +
+        '}' +
+        '.rt-toolbar.wf-kb-docked button { flex-shrink:0 !important; margin:0 !important; }';
+      document.head.appendChild(st);
+
+      const _dock = {
+        ctx: '',
+        toolbar: null,
+        placeholder: null,
+        overlay: null,
+        navEl: null,
+        kbSeen: false,
+        rows: [],
+        dividers: []
+      };
+      let _undockTimer = null;
+      let _lastToolbarTouchTs = 0;
+      let _maxVvHeight = window.visualViewport ? window.visualViewport.height : window.innerHeight;
+
+      function isOverlayEditable(ctx) {
+        const ov = document.getElementById(ctx === 'note' ? 'mNoteOverlay' : 'mCardOverlay');
+        if (!ov || !ov.classList.contains('show') || ov.style.display === 'none') return false;
+        return ctx === 'note' ? !!state.noteEditMode : !!state.cardEditMode;
+      }
+
+      function getEditorCtxFromEl(el) {
+        if (!el || !el.closest) return '';
+        const area = el.closest('#mnOutliner, #mcOutliner, #mnArticle, #mcArticle');
+        if (!area) return '';
+        const editable = el.closest('[contenteditable="true"]');
+        if (!editable || !area.contains(editable)) return '';
+        return (area.id === 'mnOutliner' || area.id === 'mnArticle') ? 'note' : 'card';
+      }
+
+      function findBottomNavEl() {
+        const known = document.querySelector('.m-nav, .bottom-nav, .tab-bar, #mBottomNav, nav.bottom');
+        if (known) return known;
+        let best = null;
+        let bestH = Infinity;
+        const nodes = document.querySelectorAll('div, nav, footer');
+        for (let i = 0; i < nodes.length; i++) {
+          const el = nodes[i];
+          if (el.id === 'mNoteOverlay' || el.id === 'mCardOverlay') continue;
+          const cs = getComputedStyle(el);
+          if (cs.position !== 'fixed' || cs.display === 'none') continue;
+          const r = el.getBoundingClientRect();
+          if (r.height < 28 || r.height > 110) continue;
+          const txt = el.textContent || '';
+          if (txt.indexOf('日程') >= 0 && txt.indexOf('看板') >= 0 && txt.indexOf('便签') >= 0) {
+            if (r.height < bestH) {
+              bestH = r.height;
+              best = el;
+            }
+          }
+        }
+        return best;
+      }
+
+      function updateDockedPos() {
+        if (!_dock.toolbar) return;
+        if (!isOverlayEditable(_dock.ctx)) {
+          undockToolbar();
+          return;
+        }
+        if (window.visualViewport) {
+          const vv = window.visualViewport;
+          if (vv.height > _maxVvHeight) _maxVvHeight = vv.height;
+          const gap = Math.max(0, Math.round(window.innerHeight - (vv.height + vv.offsetTop)));
+          _dock.toolbar.style.bottom = gap + 'px';
+
+          const shrink = _maxVvHeight - vv.height;
+          if (shrink > 110) {
+            _dock.kbSeen = true;
+          } else if (_dock.kbSeen && shrink < 60) {
+            // 检测到手机键盘已被收起，自动将编辑栏归回顶部并恢复底部导航
+            clearTimeout(_undockTimer);
+            _undockTimer = setTimeout(function() {
+              if (_dock.toolbar && _dock.kbSeen && window.visualViewport && (_maxVvHeight - window.visualViewport.height < 60)) {
+                undockToolbar();
+              }
+            }, 130);
+          }
+        } else {
+          _dock.toolbar.style.bottom = '0px';
+        }
+      }
+
+      function undockToolbar() {
+        clearTimeout(_undockTimer);
+        if (_dock.toolbar) {
+          _dock.toolbar.classList.remove('wf-kb-docked');
+          _dock.toolbar.style.removeProperty('bottom');
+        }
+        _dock.rows.forEach(function(el) { el.classList.remove('wf-dock-row'); });
+        _dock.dividers.forEach(function(el) { el.classList.remove('wf-dock-divider'); });
+        if (_dock.placeholder && _dock.placeholder.parentNode) {
+          _dock.placeholder.parentNode.removeChild(_dock.placeholder);
+        }
+        if (_dock.overlay) _dock.overlay.classList.remove('wf-kb-docking-ov');
+        if (_dock.navEl) _dock.navEl.classList.remove('wf-kb-hide-nav');
+        document.body.classList.remove('wf-kb-toolbar-active');
+
+        _dock.ctx = '';
+        _dock.toolbar = null;
+        _dock.placeholder = null;
+        _dock.overlay = null;
+        _dock.navEl = null;
+        _dock.kbSeen = false;
+        _dock.rows = [];
+        _dock.dividers = [];
+      }
+
+      function dockToolbar(ctx, targetEl) {
+        clearTimeout(_undockTimer);
+        if (!isOverlayEditable(ctx)) return;
+        const ov = document.getElementById(ctx === 'note' ? 'mNoteOverlay' : 'mCardOverlay');
+        const tb = ov ? ov.querySelector('.rt-toolbar') : null;
+        if (!tb) return;
+
+        if (_dock.toolbar === tb) {
+          updateDockedPos();
+          return;
+        }
+        if (_dock.toolbar) undockToolbar();
+
+        const ph = document.createElement('div');
+        ph.className = 'wf-rt-placeholder';
+        ph.style.height = tb.offsetHeight + 'px';
+        ph.style.width = '100%';
+        tb.parentNode.insertBefore(ph, tb);
+
+        const rows = [];
+        const dividers = [];
+        Array.from(tb.children).forEach(function(ch) {
+          if (ch.tagName !== 'DIV') return;
+          if (ch.children.length > 0) {
+            ch.classList.add('wf-dock-row');
+            rows.push(ch);
+          } else if (!ch.textContent.trim() && !ch.getAttribute('onclick') && ch.offsetHeight <= 6) {
+            ch.classList.add('wf-dock-divider');
+            dividers.push(ch);
+          }
+        });
+
+        const navEl = findBottomNavEl();
+        if (navEl) navEl.classList.add('wf-kb-hide-nav');
+        ov.classList.add('wf-kb-docking-ov');
+        tb.classList.add('wf-kb-docked');
+        document.body.classList.add('wf-kb-toolbar-active');
+
+        _dock.ctx = ctx;
+        _dock.toolbar = tb;
+        _dock.placeholder = ph;
+        _dock.overlay = ov;
+        _dock.navEl = navEl;
+        _dock.kbSeen = !!(window.visualViewport && (_maxVvHeight - window.visualViewport.height > 110));
+        _dock.rows = rows;
+        _dock.dividers = dividers;
+
+        updateDockedPos();
+
+        // 确保当前光标所在行不被悬浮条挡住
+        if (targetEl && typeof targetEl.getBoundingClientRect === 'function') {
+          setTimeout(function() {
+            if (!_dock.toolbar || !targetEl.isConnected) return;
+            const tr = targetEl.getBoundingClientRect();
+            const br = _dock.toolbar.getBoundingClientRect();
+            if (tr.bottom > br.top - 8) {
+              try { targetEl.scrollIntoView({ block: 'nearest' }); } catch (e) {}
+            }
+          }, 180);
+        }
+      }
+
+      // 点按悬浮栏里的任何格式/颜色/缩进按钮时，绝不抢走光标焦点、不收起键盘
+      document.addEventListener('touchstart', function(e) {
+        if (_dock.toolbar && _dock.toolbar.contains(e.target)) {
+          _lastToolbarTouchTs = Date.now();
+        }
+      }, { capture: true, passive: true });
+
+      document.addEventListener('mousedown', function(e) {
+        if (!_dock.toolbar || !_dock.toolbar.contains(e.target)) return;
+        const tag = e.target.tagName ? e.target.tagName.toLowerCase() : '';
+        if (tag !== 'input' && tag !== 'textarea' && tag !== 'select') {
+          _lastToolbarTouchTs = Date.now();
+          e.preventDefault();
+        }
+      }, true);
+
+      // 聚焦正文/大纲/待办行时自动悬浮，切出时自动归位
+      document.addEventListener('focusin', function(e) {
+        const ctx = getEditorCtxFromEl(e.target);
+        if (ctx) {
+          dockToolbar(ctx, e.target);
+        } else if (_dock.toolbar && !_dock.toolbar.contains(e.target)) {
+          if (Date.now() - _lastToolbarTouchTs > 350) undockToolbar();
+        }
+      }, true);
+
+      // 若键盘收起后再次点击已聚焦的同一行文字，重新浮起工具栏
+      document.addEventListener('click', function(e) {
+        const ctx = getEditorCtxFromEl(e.target);
+        if (ctx && !_dock.toolbar) {
+          dockToolbar(ctx, e.target);
+        }
+      }, true);
+
+      document.addEventListener('focusout', function(e) {
+        if (!_dock.toolbar) return;
+        if (!getEditorCtxFromEl(e.target)) return;
+        clearTimeout(_undockTimer);
+        _undockTimer = setTimeout(function() {
+          if (Date.now() - _lastToolbarTouchTs < 380) return;
+          const active = document.activeElement;
+          if (active && (getEditorCtxFromEl(active) || (_dock.toolbar && _dock.toolbar.contains(active)))) return;
+          undockToolbar();
+        }, 200);
+      }, true);
+
+      if (window.visualViewport) {
+        window.visualViewport.addEventListener('resize', updateDockedPos);
+        window.visualViewport.addEventListener('scroll', updateDockedPos);
+      }
+      window.addEventListener('resize', updateDockedPos);
+      window.addEventListener('orientationchange', function() {
+        _maxVvHeight = 0;
+        setTimeout(updateDockedPos, 250);
+      });
+
+      // 关闭编辑页或退出编辑态时立刻归位
+      if (typeof window.closeOverlay === 'function') {
+        const _origClose_kbDock = window.closeOverlay;
+        window.closeOverlay = function() {
+          undockToolbar();
+          return _origClose_kbDock.apply(this, arguments);
+        };
+      }
+      ['openNoteOverlay', 'openCardOverlay', 'setNoteEditMode', 'setCardEditMode'].forEach(function(fnName) {
+        if (typeof window[fnName] === 'function') {
+          const _origFn = window[fnName];
+          window[fnName] = function() {
+            const r = _origFn.apply(this, arguments);
+            setTimeout(function() {
+              if (_dock.toolbar && !isOverlayEditable(_dock.ctx)) undockToolbar();
+            }, 30);
+            return r;
+          };
+        }
+      });
+    })();
   </script>
 </body>
 </html>
