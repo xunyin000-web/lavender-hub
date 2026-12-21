@@ -2329,7 +2329,7 @@
       }
       const allLinks = (state.editingLinks || []).slice();
       const pidVal = (document.getElementById('mcParentId')?.value || '').trim();
-      const coverUrl = pidVal ? '' : (document.getElementById('mcCoverUrl')?.value || '').trim();
+      const coverUrl = (document.getElementById('mcCoverUrl')?.value || '').trim();
       if (coverUrl) allLinks.push({ type: '__cover', url: coverUrl });
       const hpCb = document.getElementById('mcHideProg');
       if (hpCb && hpCb.checked && !allLinks.some(function(x) { return x.type === '__hideProg'; })) {
@@ -7896,6 +7896,98 @@
         };
       }
       setTimeout(injectCoverControlsM, 400);
+    })();
+    /* ========== 手机版：允许小卡片编辑、选云端图并显示封面 ========== */
+    (function enableSubCardCoverM() {
+      let _lastEditKey = '';
+
+      function readCoverFromCard(c) {
+        if (!c || !c.linkUrl) return '';
+        if (typeof getCardCover === 'function') return getCardCover(c.linkUrl) || '';
+        try {
+          const arr = JSON.parse(c.linkUrl);
+          if (Array.isArray(arr)) {
+            const f = arr.find(function(x) { return x && x.type === '__cover' && x.url; });
+            return f ? String(f.url) : '';
+          }
+        } catch (e) {}
+        return '';
+      }
+
+      function syncSubCoverFieldM() {
+        const ov = document.getElementById('mCardOverlay');
+        const inp = document.getElementById('mcCoverUrl');
+        if (!ov || !inp) return;
+
+        if (!state.cardEditMode) {
+          _lastEditKey = '';
+          ov.querySelectorAll('[data-sub-cover-shown="1"]').forEach(function(el) {
+            el.style.removeProperty('display');
+            el.style.display = 'none';
+            delete el.dataset.subCoverShown;
+          });
+          return;
+        }
+
+        let el = inp.parentElement;
+        for (let i = 0; i < 3 && el && el !== ov; i++) {
+          if (el.querySelector('#mcTitle, #mcArticle, .mode-bar')) break;
+          if (el.style.display === 'none' || getComputedStyle(el).display === 'none') {
+            el.style.setProperty('display', 'block', 'important');
+            el.dataset.subCoverShown = '1';
+          }
+          el = el.parentElement;
+        }
+
+        const cid = (document.getElementById('mcId')?.value || '').trim();
+        const editKey = cid + ':edit';
+        if (editKey === _lastEditKey) return;
+        _lastEditKey = editKey;
+
+        const c = cid ? (state.cards || []).find(function(x) { return String(x.id).trim() === cid; }) : null;
+        const cov = readCoverFromCard(c);
+        if (cov && !inp.value.trim()) {
+          inp.value = cov;
+        }
+        const curUrl = (inp.value || '').trim();
+        const pv = document.getElementById('mCoverPreviewBox');
+        const clr = document.getElementById('mCoverClearBtn');
+        if (pv) {
+          pv.style.display = curUrl ? 'flex' : 'none';
+          const img = pv.querySelector('img');
+          if (img && curUrl && img.src !== curUrl) img.src = curUrl;
+        }
+        if (clr) clr.style.display = curUrl ? 'inline-flex' : 'none';
+
+        if (cov && typeof buildCardPayloadFromUI === 'function' && typeof computeCardSigM === 'function' && typeof _mCardDirty !== 'undefined' && !_mCardDirty) {
+          const snap = buildCardPayloadFromUI(false);
+          if (snap && snap.payload && typeof _mCardBaselineSig !== 'undefined') {
+            _mCardBaselineSig = computeCardSigM(snap.payload);
+          }
+        }
+      }
+
+      if (typeof window.openCardOverlay === 'function') {
+        const _prevOpenM = window.openCardOverlay;
+        window.openCardOverlay = function() {
+          _lastEditKey = '';
+          _prevOpenM.apply(this, arguments);
+          setTimeout(syncSubCoverFieldM, 45);
+        };
+      }
+      if (typeof window.setCardEditMode === 'function') {
+        const _prevEditM = window.setCardEditMode;
+        window.setCardEditMode = function() {
+          _prevEditM.apply(this, arguments);
+          setTimeout(syncSubCoverFieldM, 45);
+        };
+      }
+      const ov = document.getElementById('mCardOverlay');
+      if (ov) {
+        ov.addEventListener('click', function() {
+          setTimeout(syncSubCoverFieldM, 60);
+        });
+      }
     })();
   </script>
 </body>
