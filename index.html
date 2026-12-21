@@ -7989,6 +7989,247 @@
         });
       }
     })();
+    /* ========== 手机版：大纲/序列/待办笔记新增 ⇤ 退回 / ⇥ 缩进按钮 + 空行回车自动退回 ========== */
+    (function setupMobileIndentOutdentBtns() {
+      const _lastFocusedId = { note: '', card: '' };
+
+      function getWrapEl(ctx) {
+        return document.getElementById(ctx === 'note' ? 'mnOutliner' : 'mcOutliner');
+      }
+
+      function getOverlayEl(ctx) {
+        return document.getElementById(ctx === 'note' ? 'mNoteOverlay' : 'mCardOverlay');
+      }
+
+      function isOutlinerMode(ctx) {
+        return typeof editorMode !== 'undefined' && editorMode[ctx] && editorMode[ctx] !== 'article';
+      }
+
+      function isEditableNow(ctx) {
+        return ctx === 'note' ? !!state.noteEditMode : !!state.cardEditMode;
+      }
+
+      function findNodePath(list, targetId, parentNode, parentList, parentIndex) {
+        for (let i = 0; i < (list || []).length; i++) {
+          const n = list[i];
+          if (n && n.id === targetId) {
+            return {
+              list: list,
+              index: i,
+              node: n,
+              parentNode: parentNode || null,
+              parentList: parentList || null,
+              parentIndex: parentIndex
+            };
+          }
+          if (n && n.children && n.children.length) {
+            const sub = findNodePath(n.children, targetId, n, list, i);
+            if (sub) return sub;
+          }
+        }
+        return null;
+      }
+
+      function getTargetNodeId(ctx) {
+        const wrap = getWrapEl(ctx);
+        if (!wrap) return '';
+        const active = document.activeElement;
+        if (active && wrap.contains(active) && active.classList && active.classList.contains('wf-ed-text')) {
+          const id = active.dataset.id || '';
+          if (id) _lastFocusedId[ctx] = id;
+          return id;
+        }
+        return _lastFocusedId[ctx] || '';
+      }
+
+      function syncNodeHtmlFromDom(ctx, id, nodeObj) {
+        const wrap = getWrapEl(ctx);
+        if (!wrap || !id || !nodeObj) return;
+        const el = wrap.querySelector('.wf-ed-text[data-id="' + id + '"]');
+        if (el) nodeObj.html = el.innerHTML;
+      }
+
+      function notifyOutlinerChanged(ctx) {
+        const wrap = getWrapEl(ctx);
+        if (wrap) wrap.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+
+      function indentWfNodeM(ctx, explicitId) {
+        if (!isEditableNow(ctx) || !isOutlinerMode(ctx)) return false;
+        if (typeof getWfTree !== 'function' || typeof renderOutliner !== 'function') return false;
+        const id = explicitId || getTargetNodeId(ctx);
+        if (!id) return false;
+        const tree = getWfTree(ctx);
+        const found = findNodePath(tree, id, null, null, -1);
+        if (!found || found.index <= 0) return false;
+
+        syncNodeHtmlFromDom(ctx, id, found.node);
+        const prevSib = found.list[found.index - 1];
+        if (!Array.isArray(prevSib.children)) prevSib.children = [];
+        prevSib.collapsed = false;
+        const moved = found.list.splice(found.index, 1)[0];
+        prevSib.children.push(moved);
+
+        _lastFocusedId[ctx] = moved.id;
+        renderOutliner(ctx, moved.id);
+        notifyOutlinerChanged(ctx);
+        return true;
+      }
+
+      function outdentWfNodeM(ctx, explicitId) {
+        if (!isEditableNow(ctx) || !isOutlinerMode(ctx)) return false;
+        if (typeof getWfTree !== 'function' || typeof renderOutliner !== 'function') return false;
+        const id = explicitId || getTargetNodeId(ctx);
+        if (!id) return false;
+        const tree = getWfTree(ctx);
+        const found = findNodePath(tree, id, null, null, -1);
+        if (!found || !found.parentNode || !found.parentList) return false;
+
+        syncNodeHtmlFromDom(ctx, id, found.node);
+        const moved = found.list.splice(found.index, 1)[0];
+        found.parentList.splice(found.parentIndex + 1, 0, moved);
+
+        _lastFocusedId[ctx] = moved.id;
+        renderOutliner(ctx, moved.id);
+        notifyOutlinerChanged(ctx);
+        return true;
+      }
+
+      function syncIndentBtnsVisibility(ctx) {
+        const ov = getOverlayEl(ctx);
+        if (!ov) return;
+        const grp = ov.querySelector('.wf-m-indent-group');
+        if (!grp) return;
+        grp.style.display = isOutlinerMode(ctx) ? 'inline-flex' : 'none';
+      }
+
+      function injectIndentBtns(ctx) {
+        const ov = getOverlayEl(ctx);
+        if (!ov) return;
+        const toolbar = ov.querySelector('.rt-toolbar');
+        if (!toolbar || toolbar.querySelector('.wf-m-indent-group')) {
+          syncIndentBtnsVisibility(ctx);
+          return;
+        }
+
+        const btns = Array.from(toolbar.querySelectorAll('button'));
+        const anchorBtn = btns.find(function(b) {
+          const t = (b.textContent || '').trim();
+          const oc = b.getAttribute('onclick') || '';
+          return t === '×' || t === '✕' || /removeFormat/i.test(oc);
+        }) || btns[btns.length - 1];
+        if (!anchorBtn || !anchorBtn.parentNode) return;
+
+        const baseClass = anchorBtn.className || 'rt-btn';
+        const grp = document.createElement('span');
+        grp.className = 'wf-m-indent-group';
+        grp.style.cssText = 'display:inline-flex;align-items:center;gap:4px;margin-left:4px;padding-left:6px;border-left:1px solid #d9def2;';
+
+        const outBtn = document.createElement('button');
+        outBtn.type = 'button';
+        outBtn.className = baseClass;
+        outBtn.title = '退回上一级（反缩进）';
+        outBtn.textContent = '⇤';
+        outBtn.style.cssText = 'font-weight:700;color:#424ea3;';
+        outBtn.addEventListener('mousedown', function(e) { e.preventDefault(); });
+        outBtn.addEventListener('click', function(e) {
+          e.preventDefault();
+          e.stopPropagation();
+          outdentWfNodeM(ctx);
+        });
+
+        const inBtn = document.createElement('button');
+        inBtn.type = 'button';
+        inBtn.className = baseClass;
+        inBtn.title = '缩进下一级';
+        inBtn.textContent = '⇥';
+        inBtn.style.cssText = 'font-weight:700;color:#424ea3;';
+        inBtn.addEventListener('mousedown', function(e) { e.preventDefault(); });
+        inBtn.addEventListener('click', function(e) {
+          e.preventDefault();
+          e.stopPropagation();
+          indentWfNodeM(ctx);
+        });
+
+        grp.appendChild(outBtn);
+        grp.appendChild(inBtn);
+        anchorBtn.parentNode.insertBefore(grp, anchorBtn.nextSibling);
+        syncIndentBtnsVisibility(ctx);
+      }
+
+      // 记住最近正在输入的那一行（防止个别输入法点按钮瞬间失焦）
+      ['note', 'card'].forEach(function(ctx) {
+        const wrap = getWrapEl(ctx);
+        if (!wrap) return;
+        wrap.addEventListener('focusin', function(e) {
+          const txt = e.target && e.target.closest ? e.target.closest('.wf-ed-text') : null;
+          if (txt && txt.dataset.id) _lastFocusedId[ctx] = txt.dataset.id;
+        });
+      });
+
+      // 在已缩进的空行上再按一次 Enter，自动往外退回一层
+      document.addEventListener('keydown', function(e) {
+        if (e.key !== 'Enter' || e.shiftKey || e.ctrlKey || e.metaKey || e.altKey || e.isComposing || e.keyCode === 229) return;
+        const txt = e.target && e.target.closest ? e.target.closest('.wf-ed-text') : null;
+        if (!txt || txt.getAttribute('contenteditable') === 'false') return;
+        const wrap = txt.closest('#mnOutliner, #mcOutliner');
+        if (!wrap) return;
+        const ctx = wrap.id === 'mnOutliner' ? 'note' : 'card';
+        if (!isEditableNow(ctx) || !isOutlinerMode(ctx)) return;
+
+        const cleanText = (txt.textContent || '').replace(/[\u00a0\u200b]/g, '').trim();
+        if (cleanText !== '' || txt.querySelector('img')) return;
+
+        const id = txt.dataset.id || '';
+        if (!id || typeof getWfTree !== 'function') return;
+        const found = findNodePath(getWfTree(ctx), id, null, null, -1);
+        if (!found || !found.parentNode) return;
+        if (found.node.children && found.node.children.length > 0) return;
+
+        e.preventDefault();
+        e.stopPropagation();
+        if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation();
+        outdentWfNodeM(ctx, id);
+      }, true);
+
+      // 切换模式或打开编辑窗时同步显示/隐藏 ⇤ ⇥ 按钮
+      if (typeof window.loadContentIntoEditor === 'function') {
+        const _origLoad_ind = window.loadContentIntoEditor;
+        window.loadContentIntoEditor = function(ctx) {
+          const res = _origLoad_ind.apply(this, arguments);
+          injectIndentBtns(ctx);
+          syncIndentBtnsVisibility(ctx);
+          return res;
+        };
+      }
+      if (typeof window.renderOutliner === 'function') {
+        const _origRen_ind = window.renderOutliner;
+        window.renderOutliner = function(ctx) {
+          const res = _origRen_ind.apply(this, arguments);
+          injectIndentBtns(ctx);
+          syncIndentBtnsVisibility(ctx);
+          return res;
+        };
+      }
+      ['note', 'card'].forEach(function(ctx) {
+        const ov = getOverlayEl(ctx);
+        if (ov) {
+          ov.addEventListener('click', function(e) {
+            if (e.target && e.target.closest && e.target.closest('.mode-bar')) {
+              setTimeout(function() {
+                injectIndentBtns(ctx);
+                syncIndentBtnsVisibility(ctx);
+              }, 30);
+            }
+          });
+        }
+      });
+
+      setTimeout(function() {
+        injectIndentBtns('note');
+        injectIndentBtns('card');
+      }, 450);
+    })();
   </script>
 </body>
 </html>
