@@ -7407,6 +7407,256 @@
         }
       }, true);
     })();
+    /* ========== 手机版：主缓存迁移至大容量 IndexedDB（解决 5MB 存爆冻结旧内容）+ 切回自动同步 ========== */
+    (function setupMobileIdbCacheAndAutoSync() {
+      const FULL_CACHE_DB = 'lavender_full_cache_db_v1';
+      const FULL_CACHE_STORE = 'cache';
+      const FULL_CACHE_KEY = 'main';
+      let _dbPromise = null;
+      let _cacheHydrated = false;
+      let _freshCloudLoadedTs = 0;
+      let _lastCloudSyncTs = 0;
+      let _bgSyncing = false;
+      let _writeTimer = null;
+
+      function openFullCacheDb() {
+        if (_dbPromise) return _dbPromise;
+        if (!window.indexedDB) return Promise.resolve(null);
+        _dbPromise = new Promise(function(resolve) {
+          try {
+            const req = indexedDB.open(FULL_CACHE_DB, 1);
+            req.onupgradeneeded = function(e) {
+              const db = e.target.result;
+              if (!db.objectStoreNames.contains(FULL_CACHE_STORE)) {
+                db.createObjectStore(FULL_CACHE_STORE, { keyPath: 'id' });
+              }
+            };
+            req.onsuccess = function(e) { resolve(e.target.result); };
+            req.onerror = function() { resolve(null); };
+          } catch (e) { resolve(null); }
+        });
+        return _dbPromise;
+      }
+
+      function readIdbCache() {
+        return openFullCacheDb().then(function(db) {
+          if (!db) return null;
+          return new Promise(function(resolve) {
+            try {
+              const tx = db.transaction(FULL_CACHE_STORE, 'readonly');
+              const req = tx.objectStore(FULL_CACHE_STORE).get(FULL_CACHE_KEY);
+              req.onsuccess = function() { resolve(req.result || null); };
+              req.onerror = function() { resolve(null); };
+            } catch (e) { resolve(null); }
+          });
+        });
+      }
+
+      function writeIdbCache(snap) {
+        return openFullCacheDb().then(function(db) {
+          if (!db) return false;
+          return new Promise(function(resolve) {
+            try {
+              const tx = db.transaction(FULL_CACHE_STORE, 'readwrite');
+              tx.objectStore(FULL_CACHE_STORE).put(snap);
+              tx.oncomplete = function() { resolve(true); };
+              tx.onerror = function() { resolve(false); };
+            } catch (e) { resolve(false); }
+          });
+        });
+      }
+
+      // 精准清掉 localStorage 里因 5MB 上限而冻住的旧版整库缓存（绝不碰草稿、密码、背景色、页数等设置）
+      function purgeFrozenLocalStorageCache() {
+        try {
+          const toDel = [];
+          for (let i = 0; i < localStorage.length; i++) {
+            const k = localStorage.key(i);
+            if (!k) continue;
+            if (/draft|conflict|book_pages|board_bg|session|api|key|token|url|read_pos|tag_order|offline/i.test(k)) continue;
+            const v = localStorage.getItem(k);
+            if (!v || v.length < 50 || v[0] !== '{') continue;
+            try {
+              const obj = JSON.parse(v);
+              if (obj && typeof obj === 'object' && !Array.isArray(obj) && Array.isArray(obj.cards) && Array.isArray(obj.notes)) {
+                toDel.push(k);
+              }
+            } catch (e) {}
+          }
+          toDel.forEach(function(k) { localStorage.removeItem(k); });
+        } catch (e) {}
+      }
+
+      function buildCacheSnapshot() {
+        return {
+          id: FULL_CACHE_KEY,
+          ts: Date.now(),
+          cards: state.cards || [],
+          quickLinks: state.quickLinks || [],
+          notes: state.notes || [],
+          books: state.books || [],
+          events: state.events || [],
+          taskLists: state.taskLists || [],
+          recentFiles: state.recentFiles || [],
+          rootFolders: state.rootFolders || null,
+          writableCalendars: state.writableCalendars || [],
+          dbUrl: state.dbUrl || ''
+        };
+      }
+
+      function getDataFingerprint(cards, notes, books) {
+        let maxTs = 0, lenSum = 0;
+        (cards || []).forEach(function(c) {
+          const t = Number(c && c.updatedTs) || 0;
+          if (t > maxTs) maxTs = t;
+          lenSum += String((c && c.title) || '').length + String((c && c.note) || '').length + String((c && c.checklist) || '').length;
+        });
+        (notes || []).forEach(function(n) {
+          const t = Number(n && n.updatedTs) || 0;
+          if (t > maxTs) maxTs = t;
+          lenSum += String((n && n.title) || '').length + String((n && n.content) || '').length;
+        });
+        return (cards ? cards.length : 0) + ':' + (notes ? notes.length : 0) + ':' + (books ? books.length : 0) + ':' + maxTs + ':' + lenSum;
+      }
+
+      function isActivelyEditingM() {
+        const noteEl = document.getElementById('mNoteOverlay');
+        const cardEl = document.getElementById('mCardOverlay');
+        const noteEdit = !!(noteEl && noteEl.classList.contains('show') && noteEl.style.display !== 'none' && state.noteEditMode);
+        const cardEdit = !!(cardEl && cardEl.classList.contains('show') && cardEl.style.display !== 'none' && state.cardEditMode);
+        return noteEdit || cardEdit;
+      }
+
+      // 接管全局 saveCache：统一写入大容量 IndexedDB，不再受 5MB 限制
+      function idbSaveCacheM(immediate) {
+        if (!_cacheHydrated && !(state.cards && state.cards.length) && !(state.notes && state.notes.length)) return;
+        purgeFrozenLocalStorageCache();
+        if (immediate) {
+          clearTimeout(_writeTimer);
+          writeIdbCache(buildCacheSnapshot());
+          return;
+        }
+        clearTimeout(_writeTimer);
+        _writeTimer = setTimeout(function() {
+          writeIdbCache(buildCacheSnapshot());
+        }, 120);
+      }
+      try { saveCache = idbSaveCacheM; } catch (e) {}
+      window.saveCache = idbSaveCacheM;
+
+      // 后台静默拉取最新云端看板与笔记，自动落盘到 IndexedDB
+      function silentCloudRefreshM(force) {
+        if (!navigator.onLine || _bgSyncing) return;
+        if (!force && (Date.now() - _lastCloudSyncTs < 15000)) return;
+        if (isActivelyEditingM()) return;
+
+        _bgSyncing = true;
+        const beforeFp = getDataFingerprint(state.cards, state.notes, state.books);
+
+        google.script.run.withSuccessHandler(function(data) {
+          _bgSyncing = false;
+          if (!data || !Array.isArray(data.cards) || !Array.isArray(data.notes)) return;
+
+          _freshCloudLoadedTs = Date.now();
+          _lastCloudSyncTs = Date.now();
+          _cacheHydrated = true;
+
+          // 若拉取途中用户正好点进了编辑态，暂不覆写当前正在编辑的那一条
+          const editingNow = isActivelyEditingM();
+          const curEditNoteId = (editingNow && state.noteEditMode) ? (document.getElementById('mnId')?.value || '').trim() : '';
+          const curEditCardId = (editingNow && state.cardEditMode) ? (document.getElementById('mcId')?.value || '').trim() : '';
+
+          if (curEditCardId) {
+            const keepCard = (state.cards || []).find(function(x) { return String(x.id).trim() === curEditCardId; });
+            state.cards = data.cards;
+            if (keepCard) {
+              const ci = state.cards.findIndex(function(x) { return String(x.id).trim() === curEditCardId; });
+              if (ci >= 0) state.cards[ci] = keepCard; else state.cards.unshift(keepCard);
+            }
+          } else {
+            state.cards = data.cards;
+          }
+
+          if (curEditNoteId) {
+            const keepNote = (state.notes || []).find(function(x) { return String(x.id).trim() === curEditNoteId; });
+            state.notes = data.notes;
+            if (keepNote) {
+              const ni = state.notes.findIndex(function(x) { return String(x.id).trim() === curEditNoteId; });
+              if (ni >= 0) state.notes[ni] = keepNote; else state.notes.unshift(keepNote);
+            }
+          } else {
+            state.notes = data.notes;
+          }
+
+          state.quickLinks = data.quickLinks || [];
+          state.books = data.books || [];
+          if (data.dbUrl) state.dbUrl = data.dbUrl;
+
+          if (typeof reapplyPendingIntoStateM === 'function') reapplyPendingIntoStateM();
+          idbSaveCacheM(true);
+
+          if (!editingNow) {
+            if (typeof renderBoard === 'function') renderBoard();
+            if (typeof renderNotes === 'function') renderNotes();
+          }
+
+          const afterFp = getDataFingerprint(state.cards, state.notes, state.books);
+          if (beforeFp !== afterFp && typeof showLavToastM === 'function') {
+            showLavToastM('✓ 已自动同步最新内容', false);
+          }
+        }).withFailureHandler(function() {
+          _bgSyncing = false;
+        }).getBoardData();
+      }
+      window.silentCloudRefreshM = silentCloudRefreshM;
+
+      // 挂钩原版手动同步，记录同步时间并确保写入 IndexedDB
+      if (typeof window.loadAll === 'function') {
+        const _origLoadAll_idb = window.loadAll;
+        window.loadAll = function() {
+          _lastCloudSyncTs = Date.now();
+          return _origLoadAll_idb.apply(this, arguments);
+        };
+      }
+
+      // 1. 启动立刻清理旧 localStorage 僵尸缓存
+      purgeFrozenLocalStorageCache();
+
+      // 2. 启动从大容量 IndexedDB 恢复最近一次真实缓存（离线也能秒开最新内容）
+      readIdbCache().then(function(snap) {
+        _cacheHydrated = true;
+        if (snap && !_freshCloudLoadedTs && !isActivelyEditingM()) {
+          if (Array.isArray(snap.cards) && snap.cards.length) state.cards = snap.cards;
+          if (Array.isArray(snap.quickLinks)) state.quickLinks = snap.quickLinks;
+          if (Array.isArray(snap.notes) && snap.notes.length) state.notes = snap.notes;
+          if (Array.isArray(snap.books)) state.books = snap.books;
+          if (Array.isArray(snap.events) && snap.events.length && !(state.events && state.events.length)) state.events = snap.events;
+          if (Array.isArray(snap.taskLists) && snap.taskLists.length && !(state.taskLists && state.taskLists.length)) state.taskLists = snap.taskLists;
+          if (Array.isArray(snap.recentFiles) && snap.recentFiles.length) state.recentFiles = snap.recentFiles;
+          if (snap.rootFolders) state.rootFolders = snap.rootFolders;
+          if (Array.isArray(snap.writableCalendars)) state.writableCalendars = snap.writableCalendars;
+          if (snap.dbUrl) state.dbUrl = snap.dbUrl;
+          if (typeof reapplyPendingIntoStateM === 'function') reapplyPendingIntoStateM();
+          if (typeof renderBoard === 'function') renderBoard();
+          if (typeof renderNotes === 'function') renderNotes();
+        }
+        // 联网状态下自动拉取云端最新数据，不再需要每次手动按刷新
+        setTimeout(function() { silentCloudRefreshM(true); }, 300);
+      });
+
+      // 3. 从后台切回手机 App 或重新恢复网络时，自动静默同步
+      document.addEventListener('visibilitychange', function() {
+        if (document.visibilityState === 'hidden') {
+          idbSaveCacheM(true);
+        } else if (document.visibilityState === 'visible') {
+          setTimeout(function() { silentCloudRefreshM(false); }, 300);
+        }
+      });
+      window.addEventListener('pagehide', function() { idbSaveCacheM(true); });
+      window.addEventListener('online', function() {
+        setTimeout(function() { silentCloudRefreshM(true); }, 500);
+      });
+    })();
   </script>
 </body>
 </html>
