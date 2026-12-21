@@ -380,6 +380,29 @@
   #mCalTab, #mCalPage, #mCalView, #mCalendarView, .cal-tab-wrap, #mCalBody, #mTaskSection, #mTasksWrap, #mTaskList {
     padding-bottom: calc(var(--m-nav-h, 58px) + 72px) !important;
   }
+  /* 手机版：卡片进度百分比增加半透明浅色背景，有封面图时依然清晰可读 */
+  .k-card .progress-wrap > span,
+  .k-card .prog-wrap > span,
+  .k-card .k-prog > span {
+    position: relative;
+    z-index: 2;
+    background: rgba(255, 255, 255, 0.74) !important;
+    backdrop-filter: blur(4px);
+    -webkit-backdrop-filter: blur(4px);
+    color: #363e75 !important;
+    font-weight: 700 !important;
+    padding: 1px 6px !important;
+    border-radius: 999px !important;
+    border: 1px solid rgba(191, 199, 240, 0.65) !important;
+    line-height: 1.35 !important;
+    flex-shrink: 0;
+  }
+  .k-card.has-cover .progress-wrap > span,
+  .k-card.has-cover .prog-wrap > span,
+  .k-card.has-cover .k-prog > span {
+    background: rgba(255, 255, 255, 0.88) !important;
+    box-shadow: 0 1px 4px rgba(45, 52, 105, 0.14);
+  }
   </style>
 </head>
 <body>
@@ -7656,6 +7679,223 @@
       window.addEventListener('online', function() {
         setTimeout(function() { silentCloudRefreshM(true); }, 500);
       });
+    })();
+    /* ========== 手机版：卡片「封面图链接」支持从 Google Drive 云端选图 ========== */
+    (function setupMobileCoverDrivePicker() {
+      let _stack = [];
+      let _curFolderId = '';
+
+      function escStr(s) {
+        return String(s || '')
+          .replace(/&/g, '&amp;').replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+      }
+
+      function driveThumb(fileId, width) {
+        return 'https://drive.google.com/thumbnail?id=' + encodeURIComponent(fileId) + '&sz=w' + (width || 1000);
+      }
+
+      function updateCoverPreviewM() {
+        const inp = document.getElementById('mcCoverUrl');
+        const pv = document.getElementById('mCoverPreviewBox');
+        const clearBtn = document.getElementById('mCoverClearBtn');
+        if (!inp || !pv) return;
+        const url = (inp.value || '').trim();
+        if (url) {
+          pv.style.display = 'flex';
+          const img = pv.querySelector('img');
+          if (img && img.src !== url) img.src = url;
+          if (clearBtn) clearBtn.style.display = 'inline-flex';
+        } else {
+          pv.style.display = 'none';
+          if (clearBtn) clearBtn.style.display = 'none';
+        }
+      }
+
+      function injectCoverControlsM() {
+        const inp = document.getElementById('mcCoverUrl');
+        if (!inp || !inp.parentNode || document.getElementById('mCoverPickerBar')) return;
+
+        const bar = document.createElement('div');
+        bar.id = 'mCoverPickerBar';
+        bar.style.cssText = 'display:flex;align-items:center;gap:6px;margin-top:6px;flex-wrap:wrap;';
+        bar.innerHTML =
+          '<button type="button" id="mCoverPickBtn" class="btn-ghost" style="padding:5px 10px;font-size:12px;font-weight:600;">☁️ 从云端选图</button>' +
+          '<button type="button" id="mCoverClearBtn" class="btn-ghost" style="padding:5px 9px;font-size:12px;color:#c92a4c;display:none;">✕ 清除</button>' +
+          '<div id="mCoverPreviewBox" style="display:none;align-items:center;margin-left:auto;">' +
+            '<img alt="封面预览" style="height:34px;width:68px;object-fit:cover;border-radius:6px;border:1px solid var(--border);background:#f4f5fb;">' +
+          '</div>';
+
+        inp.parentNode.insertBefore(bar, inp.nextSibling);
+        bar.querySelector('#mCoverPickBtn').onclick = function(e) {
+          e.preventDefault();
+          e.stopPropagation();
+          openCoverPickerModalM();
+        };
+        bar.querySelector('#mCoverClearBtn').onclick = function(e) {
+          e.preventDefault();
+          e.stopPropagation();
+          inp.value = '';
+          updateCoverPreviewM();
+          inp.dispatchEvent(new Event('input', { bubbles: true }));
+          inp.dispatchEvent(new Event('change', { bubbles: true }));
+        };
+        inp.addEventListener('input', updateCoverPreviewM);
+        inp.addEventListener('change', updateCoverPreviewM);
+        updateCoverPreviewM();
+      }
+
+      function ensureModalM() {
+        let modal = document.getElementById('mCoverDriveModal');
+        if (modal) return modal;
+        modal = document.createElement('div');
+        modal.id = 'mCoverDriveModal';
+        modal.style.cssText = 'display:none;position:fixed;inset:0;background:rgba(30,34,64,0.5);z-index:100000;align-items:center;justify-content:center;padding:12px;';
+        modal.onclick = function(e) { if (e.target === modal) modal.style.display = 'none'; };
+        modal.innerHTML =
+          '<div style="background:#fff;border-radius:16px;width:100%;max-width:440px;max-height:84dvh;display:flex;flex-direction:column;overflow:hidden;box-shadow:0 12px 32px rgba(34,40,86,0.26);">' +
+            '<div style="display:flex;align-items:center;justify-content:space-between;padding:12px 14px;border-bottom:1px solid #e6e9f7;">' +
+              '<b style="font-size:14.5px;color:#363e75;">🖼️ 从云端选择封面图</b>' +
+              '<button type="button" id="mCoverCloseBtn" class="btn-ghost" style="padding:2px 8px;">✕</button>' +
+            '</div>' +
+            '<div style="display:flex;gap:6px;padding:9px 12px 8px;border-bottom:1px solid #f0f2fa;">' +
+              '<input type="text" id="mCoverSearchInp" placeholder="搜图片名..." style="flex:1;padding:6px 9px;border:1px solid var(--border);border-radius:8px;font-size:13px;">' +
+              '<button type="button" id="mCoverSearchBtn" class="btn-primary" style="padding:6px 11px;font-size:12.5px;">搜索</button>' +
+              '<button type="button" id="mCoverResetBtn" class="btn-ghost" style="padding:6px 9px;font-size:12px;">根目录</button>' +
+            '</div>' +
+            '<div id="mCoverNavBar" style="display:flex;align-items:center;gap:8px;padding:7px 12px;background:#f8f9fe;font-size:12px;color:#5e6482;border-bottom:1px solid #eef0fa;"></div>' +
+            '<div id="mCoverBody" style="flex:1;overflow-y:auto;padding:10px 12px;"></div>' +
+          '</div>';
+        document.body.appendChild(modal);
+
+        modal.querySelector('#mCoverCloseBtn').onclick = function() { modal.style.display = 'none'; };
+        modal.querySelector('#mCoverSearchBtn').onclick = function() {
+          loadCoverDriveM('', (document.getElementById('mCoverSearchInp').value || '').trim(), false);
+        };
+        modal.querySelector('#mCoverResetBtn').onclick = function() {
+          document.getElementById('mCoverSearchInp').value = '';
+          _stack = [];
+          loadCoverDriveM('', '', false);
+        };
+        modal.querySelector('#mCoverSearchInp').addEventListener('keydown', function(e) {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            loadCoverDriveM('', (e.target.value || '').trim(), false);
+          }
+        });
+        return modal;
+      }
+
+      function renderCoverDriveM(data) {
+        const nav = document.getElementById('mCoverNavBar');
+        const body = document.getElementById('mCoverBody');
+        if (!nav || !body) return;
+
+        nav.innerHTML = '';
+        if (_stack.length > 0) {
+          const backBtn = document.createElement('button');
+          backBtn.type = 'button';
+          backBtn.className = 'btn-ghost';
+          backBtn.style.cssText = 'padding:2px 8px;font-size:11.5px;';
+          backBtn.textContent = '← 上一级';
+          backBtn.onclick = function() {
+            const prev = _stack.pop();
+            loadCoverDriveM(prev || '', '', false);
+          };
+          nav.appendChild(backBtn);
+        }
+        const loc = document.createElement('span');
+        loc.textContent = '📁 ' + (data && data.folderName ? data.folderName : '根目录');
+        loc.style.fontWeight = '600';
+        nav.appendChild(loc);
+
+        const folders = (data && data.folders) || [];
+        const images = (data && data.images) || [];
+        let html = '';
+
+        if (folders.length) {
+          html += '<div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px;">' +
+            folders.map(function(f) {
+              return '<button type="button" class="btn-ghost m-cover-folder" data-fid="' + escStr(f.id) + '" style="padding:5px 10px;font-size:12px;border-radius:8px;background:#f5f6fd;">📁 ' + escStr(f.name) + '</button>';
+            }).join('') +
+          '</div>';
+        }
+
+        if (images.length) {
+          html += '<div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;">' +
+            images.map(function(img) {
+              const tUrl = driveThumb(img.id, 320);
+              return '<div class="m-cover-img-card" data-id="' + escStr(img.id) + '" style="border:1px solid #e1e5f5;border-radius:9px;overflow:hidden;cursor:pointer;background:#fafbff;">' +
+                '<div style="height:76px;background:#eef0fa;display:flex;align-items:center;justify-content:center;overflow:hidden;">' +
+                  '<img src="' + escStr(tUrl) + '" loading="lazy" alt="' + escStr(img.name) + '" style="width:100%;height:100%;object-fit:cover;" onerror="this.onerror=null;this.src=\'https://lh3.googleusercontent.com/d/' + escStr(img.id) + '=w320\'">' +
+                '</div>' +
+                '<div style="padding:4px 5px;font-size:10.5px;color:#3d4466;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">' + escStr(img.name) + '</div>' +
+              '</div>';
+            }).join('') +
+          '</div>';
+        } else {
+          html += '<div style="text-align:center;color:#9aa0b8;padding:24px 0;font-size:12.5px;">此位置暂无图片，可点进文件夹或搜索图片名</div>';
+        }
+
+        body.innerHTML = html;
+
+        body.querySelectorAll('.m-cover-folder').forEach(function(btn) {
+          btn.onclick = function() {
+            _stack.push(_curFolderId);
+            loadCoverDriveM(btn.dataset.fid || '', '', false);
+          };
+        });
+
+        body.querySelectorAll('.m-cover-img-card').forEach(function(card) {
+          card.onclick = function() {
+            const fileId = card.dataset.id;
+            if (!fileId) return;
+            const inp = document.getElementById('mcCoverUrl');
+            if (inp) {
+              inp.value = driveThumb(fileId, 1000);
+              updateCoverPreviewM();
+              inp.dispatchEvent(new Event('input', { bubbles: true }));
+              inp.dispatchEvent(new Event('change', { bubbles: true }));
+            }
+            document.getElementById('mCoverDriveModal').style.display = 'none';
+          };
+        });
+      }
+
+      function loadCoverDriveM(folderId, keyword, pushCurrent) {
+        if (pushCurrent) _stack.push(_curFolderId);
+        _curFolderId = folderId || '';
+        const body = document.getElementById('mCoverBody');
+        if (body) body.innerHTML = '<div style="text-align:center;color:#7a82a8;padding:26px 0;font-size:12.5px;">正在读取云端图片…</div>';
+        if (!navigator.onLine) {
+          if (body) body.innerHTML = '<div style="text-align:center;color:#c92a4c;padding:24px 0;font-size:12.5px;">当前离线，请联网后从云端选图</div>';
+          return;
+        }
+        google.script.run.withSuccessHandler(renderCoverDriveM).withFailureHandler(function(err) {
+          if (body) body.innerHTML = '<div style="text-align:center;color:#c92a4c;padding:24px 0;font-size:12.5px;">读取失败：' + escStr(err && err.message ? err.message : err) + '</div>';
+        }).getDriveImagePickerData(_curFolderId, keyword || '');
+      }
+
+      function openCoverPickerModalM() {
+        const modal = ensureModalM();
+        _stack = [];
+        _curFolderId = '';
+        document.getElementById('mCoverSearchInp').value = '';
+        modal.style.display = 'flex';
+        loadCoverDriveM('', '', false);
+      }
+
+      if (typeof window.openCardOverlay === 'function') {
+        const _origOpenCard_covM = window.openCardOverlay;
+        window.openCardOverlay = function() {
+          _origOpenCard_covM.apply(this, arguments);
+          setTimeout(function() {
+            injectCoverControlsM();
+            updateCoverPreviewM();
+          }, 30);
+        };
+      }
+      setTimeout(injectCoverControlsM, 400);
     })();
   </script>
 </body>
