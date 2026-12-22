@@ -1938,17 +1938,29 @@
       if (!text) return; setLoading(true);
       google.script.run.withSuccessHandler(function(res) { setLoading(false); if (res && res.ok && confirm('已生成文档《' + res.name + '》，是否打开？')) window.open(res.url, '_blank'); }).withFailureHandler(function() { setLoading(false); }).createDocFromNote(title, text);
     }
-    function renderOutliner(ctx) {
+    function renderOutliner(ctx, focusId) {
       const wrap = document.getElementById(ctx === 'note' ? 'mnOutliner' : 'mcOutliner'); if (!wrap) return;
       const isAcad = editorMode[ctx] === 'academic', isRO = (ctx === 'note') ? !state.noteEditMode : !state.cardEditMode;
       const build = function(ns, depth) {
         return ns.map(function(n, idx) {
           const hasKids = n.children && n.children.length > 0;
-          const marker = isAcad ? '<span class="wf-ed-num-box lvl-' + Math.min(depth, 3) + '">' + getAcademicLabel(depth, idx + 1) + '</span>' : '<span class="wf-ed-dot ' + (hasKids ? 'has-kids' : '') + '"></span>';
-          return '<div><div class="wf-ed-row"><span class="wf-ed-toggle" onclick="toggleWfNode(\'' + ctx + '\',\'' + n.id + '\')">' + (hasKids ? (n.collapsed ? '▸' : '▾') : '') + '</span>' + marker + '<div class="wf-ed-text" contenteditable="' + (isRO ? 'false' : 'true') + '" oninput="onWfInput(\'' + ctx + '\',\'' + n.id + '\',this)" onkeydown="onWfKeydown(event,\'' + ctx + '\',\'' + n.id + '\')">' + (n.html || '') + '</div></div>' + (hasKids ? '<div class="wf-ed-children ' + (n.collapsed ? 'collapsed' : '') + '">' + build(n.children, depth + 1) + '</div>' : '') + '</div>';
+          const marker = isAcad
+            ? '<span class="wf-ed-num-box lvl-' + Math.min(depth, 3) + '">' + getAcademicLabel(depth, idx + 1) + '</span>'
+            : '<span class="wf-ed-dot ' + (hasKids ? 'has-kids' : '') + '"></span>';
+          return '<div class="wf-ed-node"><div class="wf-ed-row"><span class="wf-ed-toggle" onclick="toggleWfNode(\'' + ctx + '\',\'' + n.id + '\')">' + (hasKids ? (n.collapsed ? '▸' : '▾') : '') + '</span>' + marker + '<div class="wf-ed-text" contenteditable="' + (isRO ? 'false' : 'true') + '" data-id="' + n.id + '" oninput="onWfInput(\'' + ctx + '\',\'' + n.id + '\',this)" onkeydown="onWfKeydown(event,\'' + ctx + '\',\'' + n.id + '\')">' + (n.html || '') + '</div></div>' + (hasKids ? '<div class="wf-ed-children ' + (n.collapsed ? 'collapsed' : '') + '">' + build(n.children, depth + 1) + '</div>' : '') + '</div>';
         }).join('');
       };
       wrap.innerHTML = build(getWfTree(ctx), 0);
+      if (focusId && !isRO) {
+        const el = wrap.querySelector('.wf-ed-text[data-id="' + focusId + '"]');
+        if (el) {
+          try { el.focus({ preventScroll: true }); } catch (e) { el.focus(); }
+          try {
+            const sel = window.getSelection();
+            if (sel) sel.collapse(el, el.childNodes.length);
+          } catch (e) {}
+        }
+      }
     }
     function findWfNode(ns, id, parent) { for (let i = 0; i < ns.length; i++) { if (ns[i].id === id) return { node: ns[i], list: ns, index: i, parent: parent || null }; if (ns[i].children && ns[i].children.length) { const res = findWfNode(ns[i].children, id, ns[i]); if (res) return res; } } return null; }
     function onWfInput(ctx, id, el) { const f = findWfNode(getWfTree(ctx), id); if (f) f.node.html = el.innerHTML; updateWordCount(ctx); }
@@ -1957,10 +1969,53 @@
     function onWfKeydown(e, ctx, id) {
       const tree = getWfTree(ctx), f = findWfNode(tree, id); if (!f) return;
       f.node.html = e.currentTarget.innerHTML;
-      if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); f.list.splice(f.index + 1, 0, { id: genWfId(), html: '', collapsed: false, children: [] }); renderOutliner(ctx); }
-      else if (e.key === 'Tab' && !e.shiftKey) { e.preventDefault(); if (f.index > 0) { const p = f.list[f.index - 1]; p.children = p.children || []; p.collapsed = false; p.children.push(f.list.splice(f.index, 1)[0]); renderOutliner(ctx); } }
-      else if (e.key === 'Tab' && e.shiftKey) { e.preventDefault(); if (f.parent) { const pi = findWfNode(tree, f.parent.id); if (pi) { pi.list.splice(pi.index + 1, 0, f.list.splice(f.index, 1)[0]); renderOutliner(ctx); } } }
-      else if (e.key === 'Backspace' && e.currentTarget.textContent.trim() === '' && (!f.node.children || !f.node.children.length)) { if (tree.length === 1 && !tree[0].children.length) return; e.preventDefault(); f.list.splice(f.index, 1); renderOutliner(ctx); }
+      const notify = function() {
+        const w = document.getElementById(ctx === 'note' ? 'mnOutliner' : 'mcOutliner');
+        if (w) w.dispatchEvent(new Event('input', { bubbles: true }));
+      };
+
+      if (e.key === 'Enter' && !e.shiftKey) {
+        e.preventDefault();
+        const newNode = { id: genWfId(), html: '', collapsed: false, children: [] };
+        f.list.splice(f.index + 1, 0, newNode);
+        renderOutliner(ctx, newNode.id);
+        notify();
+      } else if (e.key === 'Tab' && !e.shiftKey) {
+        e.preventDefault();
+        if (f.index > 0) {
+          const p = f.list[f.index - 1];
+          p.children = p.children || [];
+          p.collapsed = false;
+          p.children.push(f.list.splice(f.index, 1)[0]);
+          renderOutliner(ctx, id);
+          notify();
+        }
+      } else if (e.key === 'Tab' && e.shiftKey) {
+        e.preventDefault();
+        if (f.parent) {
+          const pi = findWfNode(tree, f.parent.id);
+          if (pi) {
+            pi.list.splice(pi.index + 1, 0, f.list.splice(f.index, 1)[0]);
+            renderOutliner(ctx, id);
+            notify();
+          }
+        }
+      } else if (e.key === 'Backspace' && e.currentTarget.textContent.trim() === '' && (!f.node.children || !f.node.children.length)) {
+        if (tree.length === 1 && !tree[0].children.length) return;
+        e.preventDefault();
+        const flat = [];
+        (function walk(ns) {
+          (ns || []).forEach(function(n) {
+            flat.push(n.id);
+            if (n.children && n.children.length && !n.collapsed) walk(n.children);
+          });
+        })(tree);
+        const pos = flat.indexOf(id);
+        const targetFocusId = pos > 0 ? flat[pos - 1] : (flat[1] || '');
+        f.list.splice(f.index, 1);
+        renderOutliner(ctx, targetFocusId);
+        notify();
+      }
     }
 
     /* ========== 手机版：卡片步骤连待办 + 日程/待办反向显示关联卡片 ========== */
