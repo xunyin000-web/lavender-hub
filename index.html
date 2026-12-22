@@ -8526,6 +8526,217 @@
         }
       });
     })();
+    /* ========== 手机版：修复大纲/序列/待办按 Enter 后光标留在上一行的 Bug ========== */
+    (function setupMobileEnterCaretFix() {
+      if (typeof window.renderOutliner !== 'function') return;
+
+      let _lastKey = '';
+      let _lastKeyTs = 0;
+      let _guard = null;
+
+      function getWrapEl(ctx) {
+        return document.getElementById(ctx === 'note' ? 'mnOutliner' : 'mcOutliner');
+      }
+
+      function isCaretInside(el) {
+        if (!el || !el.isConnected) return false;
+        if (document.activeElement !== el) return false;
+        try {
+          const sel = window.getSelection();
+          if (!sel || !sel.rangeCount) return false;
+          return el.contains(sel.anchorNode) && el.contains(sel.focusNode);
+        } catch (e) {
+          return false;
+        }
+      }
+
+      function forceFocusCaret(el, pos) {
+        if (!el || !el.isConnected) return;
+        try {
+          el.focus({ preventScroll: true });
+        } catch (e) {
+          try { el.focus(); } catch (e2) {}
+        }
+        try {
+          const sel = window.getSelection();
+          if (!sel) return;
+          const r = document.createRange();
+          if (pos === 'end') {
+            r.selectNodeContents(el);
+            r.collapse(false);
+          } else {
+            const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, null);
+            const firstText = walker.nextNode();
+            if (firstText) r.setStart(firstText, 0);
+            else r.setStart(el, 0);
+            r.collapse(true);
+          }
+          sel.removeAllRanges();
+          sel.addRange(r);
+        } catch (e) {}
+      }
+
+      function ensureVisibleAboveDock(el) {
+        if (!el || !el.isConnected) return;
+        try {
+          const dock = document.querySelector('.rt-toolbar.wf-kb-docked');
+          const vvH = window.visualViewport ? window.visualViewport.height : window.innerHeight;
+          const limitY = dock ? (dock.getBoundingClientRect().top - 10) : (vvH - 16);
+          const rect = el.getBoundingClientRect();
+          if (rect.bottom > limitY || rect.top < 48) {
+            el.scrollIntoView({ block: 'center', behavior: 'auto' });
+          }
+        } catch (e) {}
+      }
+
+      function clearGuard() {
+        if (!_guard) return;
+        if (_guard.timers) {
+          _guard.timers.forEach(function(t) { clearTimeout(t); });
+        }
+        if (_guard.raf) cancelAnimationFrame(_guard.raf);
+        _guard = null;
+      }
+
+      function resolveGuardTarget() {
+        if (!_guard) return null;
+        if (_guard.targetEl && _guard.targetEl.isConnected) return _guard.targetEl;
+        const wrap = getWrapEl(_guard.ctx);
+        if (!wrap) return null;
+        const found = wrap.querySelector('.wf-ed-text[data-id="' + _guard.targetId + '"]');
+        if (found) _guard.targetEl = found;
+        return found;
+      }
+
+      function enforceGuardTarget() {
+        if (!_guard || Date.now() > _guard.until) {
+          clearGuard();
+          return;
+        }
+        const targetEl = resolveGuardTarget();
+        if (!targetEl) {
+          clearGuard();
+          return;
+        }
+        if (!isCaretInside(targetEl)) {
+          forceFocusCaret(targetEl, _guard.pos);
+        }
+      }
+
+      // 记录刚按下的键，区分 Enter（光标放新行开头）与 Backspace（保留合并位置）
+      document.addEventListener('keydown', function(e) {
+        const txt = e.target && e.target.closest ? e.target.closest('.wf-ed-text') : null;
+        if (!txt) return;
+        if (_guard && txt === _guard.targetEl) {
+          clearGuard();
+        }
+        if (e.key === 'Enter' || e.keyCode === 13) {
+          _lastKey = 'Enter';
+          _lastKeyTs = Date.now();
+        } else if (e.key === 'Backspace' || e.keyCode === 8) {
+          _lastKey = 'Backspace';
+          _lastKeyTs = Date.now();
+        }
+      }, true);
+
+      // 用户手动点按屏幕或已开始在新行打字时，立刻解除锁定，不抢控制权
+      document.addEventListener('touchstart', clearGuard, { capture: true, passive: true });
+      document.addEventListener('pointerdown', clearGuard, { capture: true, passive: true });
+      document.addEventListener('input', function(e) {
+        if (_guard && _guard.targetEl && (e.target === _guard.targetEl || _guard.targetEl.contains(e.target))) {
+          clearGuard();
+        }
+      }, true);
+
+      // 拦截安卓输入法在 Enter 换行后向「上一行」补发的残留换行事件
+      document.addEventListener('beforeinput', function(e) {
+        if (!_guard || Date.now() > _guard.blockPrevUntil) return;
+        if (!_guard.prevEl || e.target !== _guard.prevEl) return;
+        if (e.inputType === 'insertParagraph' || e.inputType === 'insertLineBreak') {
+          e.preventDefault();
+          enforceGuardTarget();
+        }
+      }, true);
+
+      // 若输入法在换行瞬间才把最后一个词提交到上一行，先同步保存该词再把光标送回新行
+      document.addEventListener('compositionend', function(e) {
+        if (!_guard || Date.now() > _guard.until) return;
+        if (_guard.prevEl && e.target === _guard.prevEl && _guard.prevId) {
+          if (typeof onWfInput === 'function') {
+            try { onWfInput(_guard.ctx, _guard.prevId, _guard.prevEl); } catch (err) {}
+          }
+          requestAnimationFrame(enforceGuardTarget);
+        }
+      }, true);
+
+      // 监听浏览器/输入法尝试把选区拉回上一行，立刻纠正到新行
+      document.addEventListener('selectionchange', function() {
+        if (!_guard || Date.now() > _guard.until) return;
+        const targetEl = resolveGuardTarget();
+        if (!targetEl) return;
+        if (!isCaretInside(targetEl)) {
+          forceFocusCaret(targetEl, _guard.pos);
+        }
+      });
+
+      const _prevRender_enterFix = window.renderOutliner;
+      const wrappedRenderOutliner = function(ctx, focusId) {
+        const wrap = getWrapEl(ctx);
+        const isRO = (ctx === 'note') ? !state.noteEditMode : !state.cardEditMode;
+        const prevActive = document.activeElement;
+        const wasInWrap = !!(wrap && prevActive && wrap.contains(prevActive) && prevActive.classList && prevActive.classList.contains('wf-ed-text'));
+        const prevId = wasInWrap ? (prevActive.dataset.id || '') : '';
+
+        const res = _prevRender_enterFix.apply(this, arguments);
+
+        if (!focusId || isRO || !wrap) return res;
+        const targetEl = wrap.querySelector('.wf-ed-text[data-id="' + focusId + '"]');
+        if (!targetEl) return res;
+
+        const isRecentEnter = (_lastKey === 'Enter' && (Date.now() - _lastKeyTs) < 200);
+        const isNewLine = (focusId !== prevId);
+        const targetEmpty = (targetEl.textContent || '').replace(/[\u00a0\u200b]/g, '') === '';
+        const desiredPos = (isRecentEnter || (isNewLine && targetEmpty)) ? 'start' : 'end';
+
+        // 1. 等所有 DOM 更新彻底结束后，第一时间复核并落定光标
+        if (!isCaretInside(targetEl)) {
+          forceFocusCaret(targetEl, desiredPos);
+        }
+
+        // 2. 启动 240ms 防回弹窗口，对抗安卓输入法异步把光标拽回上一行
+        if (isNewLine || isRecentEnter || !isCaretInside(targetEl)) {
+          clearGuard();
+          const now = Date.now();
+          _guard = {
+            ctx: ctx,
+            targetId: focusId,
+            targetEl: targetEl,
+            prevId: prevId,
+            prevEl: wasInWrap ? prevActive : null,
+            pos: desiredPos,
+            until: now + 240,
+            blockPrevUntil: now + 180,
+            raf: 0,
+            timers: []
+          };
+          _guard.raf = requestAnimationFrame(function() {
+            enforceGuardTarget();
+            ensureVisibleAboveDock(resolveGuardTarget());
+          });
+          _guard.timers.push(setTimeout(enforceGuardTarget, 40));
+          _guard.timers.push(setTimeout(function() {
+            enforceGuardTarget();
+            ensureVisibleAboveDock(resolveGuardTarget());
+          }, 110));
+          _guard.timers.push(setTimeout(clearGuard, 260));
+        }
+
+        return res;
+      };
+
+      try { renderOutliner = wrappedRenderOutliner; } catch (e) {}
+      window.renderOutliner = wrappedRenderOutliner;
+    })();
   </script>
 </body>
 </html>
