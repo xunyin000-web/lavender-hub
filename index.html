@@ -6543,523 +6543,7 @@
       injectTodoModeButtonsM();
       setTimeout(injectTodoModeButtonsM, 400);
     })();
-    /* ========== 手机版：序列/大纲/待办笔记换行与缩进防收键盘补丁（安卓原子交接焦点版） ========== */
-    (function setupMobileOutlinerKeepKeyboard() {
-      if (typeof window.renderOutliner !== 'function') return;
-
-      // 1. 点击缩进/反缩进/移动/格式按钮时不抢走输入框焦点
-      document.addEventListener('mousedown', function(e) {
-        const active = document.activeElement;
-        if (!active || !active.classList || !active.classList.contains('wf-ed-text')) return;
-        const t = e.target;
-        if (!t || !t.closest || !t.closest('#mNoteOverlay, #mCardOverlay')) return;
-        const btn = t.closest('button, .wf-batch-btn, .wf-ed-toggle, .wf-ed-dot, .wf-ed-num-box, .wf-todo-drag');
-        if (!btn) return;
-        const oc = btn.getAttribute('onclick') || '';
-        const txt = (btn.textContent || '') + ' ' + (btn.title || '');
-        const txtTrim = (btn.textContent || '').trim();
-        const keepFocus =
-          !!btn.closest('.wf-batch-bar, .rt-toolbar') ||
-          btn.classList.contains('wf-ed-toggle') ||
-          btn.classList.contains('wf-ed-dot') ||
-          btn.classList.contains('wf-ed-num-box') ||
-          btn.classList.contains('wf-todo-drag') ||
-          /Indent|Outdent|Tab|wfMove/i.test(oc) ||
-          /[⇥⇤↹↳↰]/.test(txt) ||
-          /缩进|反缩进|退格/.test(txt) ||
-          txtTrim === '↑' || txtTrim === '↓';
-        if (keepFocus) e.preventDefault();
-      }, true);
-
-      function getWrapEl(ctx) {
-        return document.getElementById(ctx === 'note' ? 'mnOutliner' : 'mcOutliner');
-      }
-
-      function getNodeId(nodeEl) {
-        if (!nodeEl || !nodeEl.classList || !nodeEl.classList.contains('wf-ed-node')) return '';
-        const row = nodeEl.querySelector(':scope > .wf-ed-row');
-        const txt = row ? row.querySelector(':scope > .wf-ed-text') : null;
-        return txt ? (txt.dataset.id || '') : '';
-      }
-
-      function getNodeParentContainerId(nodeEl, rootWrap) {
-        const p = nodeEl ? nodeEl.parentElement : null;
-        if (!p || p === rootWrap) return '__ROOT__';
-        if (p.classList && p.classList.contains('wf-ed-children')) {
-          return getNodeId(p.parentElement) || '__ROOT__';
-        }
-        return '__ROOT__';
-      }
-
-      function getCaretOffset(el) {
-        try {
-          const sel = window.getSelection();
-          if (!sel || !sel.rangeCount) return -1;
-          const r = sel.getRangeAt(0);
-          if (!el.contains(r.startContainer)) return -1;
-          const pre = r.cloneRange();
-          pre.selectNodeContents(el);
-          pre.setEnd(r.startContainer, r.startOffset);
-          return pre.toString().length;
-        } catch (e) {
-          return -1;
-        }
-      }
-
-      // 关键修复：全程使用 sel.collapse() 原子移动光标，绝不调用 removeAllRanges() 断开输入法
-      function setCaretAtomic(el, offset) {
-        try {
-          const sel = window.getSelection();
-          if (!sel) return;
-          if (offset === 'start' || offset === 0) {
-            const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, null);
-            const firstText = walker.nextNode();
-            if (firstText) sel.collapse(firstText, 0);
-            else sel.collapse(el, 0);
-            return;
-          }
-          if (offset === 'end' || offset < 0) {
-            let lastText = null;
-            const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, null);
-            let n;
-            while ((n = walker.nextNode())) lastText = n;
-            if (lastText) sel.collapse(lastText, lastText.nodeValue ? lastText.nodeValue.length : 0);
-            else sel.collapse(el, el.childNodes.length);
-            return;
-          }
-          let rem = offset;
-          const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, null);
-          let node;
-          while ((node = walker.nextNode())) {
-            const len = node.nodeValue ? node.nodeValue.length : 0;
-            if (rem <= len) {
-              sel.collapse(node, rem);
-              return;
-            }
-            rem -= len;
-          }
-          sel.collapse(el, el.childNodes.length);
-        } catch (e) {}
-      }
-
-      function focusEditableAtomic(el, offset) {
-        if (!el || !el.isConnected) return;
-        try {
-          el.focus({ preventScroll: true });
-        } catch (e) {
-          try { el.focus(); } catch (e2) {}
-        }
-        setCaretAtomic(el, offset);
-      }
-
-      function ensureVisibleAboveKb(el, wrap) {
-        try {
-          if (!el || !wrap || !el.isConnected) return;
-          const dock = document.querySelector('.rt-toolbar.wf-kb-docked');
-          const rect = el.getBoundingClientRect();
-          const wrapRect = wrap.getBoundingClientRect();
-          const bottomLimit = dock
-            ? Math.min(wrapRect.bottom, dock.getBoundingClientRect().top - 8)
-            : (wrapRect.bottom - 12);
-          if (rect.bottom > bottomLimit || rect.top < Math.max(wrapRect.top + 8, 48)) {
-            el.scrollIntoView({ block: 'nearest' });
-          }
-        } catch (e) {}
-      }
-
-      function syncAttributes(oldEl, newEl) {
-        Array.from(oldEl.attributes).forEach(function(attr) {
-          if (!newEl.hasAttribute(attr.name)) oldEl.removeAttribute(attr.name);
-        });
-        Array.from(newEl.attributes).forEach(function(attr) {
-          if (oldEl.getAttribute(attr.name) !== attr.value) {
-            oldEl.setAttribute(attr.name, attr.value);
-          }
-        });
-      }
-
-      function nodesHtmlSig(nodes) {
-        return nodes.map(function(n) {
-          return n.nodeType === 1 ? n.outerHTML : (n.nodeValue || '');
-        }).join('');
-      }
-
-      function indexSubtree(rootEl, map, overwrite) {
-        if (rootEl.classList && rootEl.classList.contains('wf-ed-node')) {
-          const rid = getNodeId(rootEl);
-          if (rid && (overwrite || !map[rid])) map[rid] = rootEl;
-        }
-        rootEl.querySelectorAll('.wf-ed-node').forEach(function(n) {
-          const id = getNodeId(n);
-          if (id && (overwrite || !map[id])) map[id] = n;
-        });
-      }
-
-      function markSubtreeFresh(rootEl, freshSet) {
-        if (rootEl.classList && rootEl.classList.contains('wf-ed-node')) freshSet.add(rootEl);
-        rootEl.querySelectorAll('.wf-ed-node').forEach(function(n) { freshSet.add(n); });
-      }
-
-      function findTempNodeById(tempWrap, id) {
-        if (!id) return null;
-        const nodes = tempWrap.querySelectorAll('.wf-ed-node');
-        for (let i = 0; i < nodes.length; i++) {
-          if (getNodeId(nodes[i]) === id) return nodes[i];
-        }
-        return null;
-      }
-
-      function ensureLiveParent(wrap, tempWrap, existingById, parentId) {
-        if (parentId === '__ROOT__') return wrap;
-        const liveParentNode = existingById[parentId];
-        if (!liveParentNode) return null;
-        let liveKids = liveParentNode.querySelector(':scope > .wf-ed-children');
-        const tempParentNode = findTempNodeById(tempWrap, parentId);
-        const tempKids = tempParentNode ? tempParentNode.querySelector(':scope > .wf-ed-children') : null;
-        if (!liveKids) {
-          liveKids = document.createElement('div');
-          liveKids.className = tempKids ? tempKids.className : 'wf-ed-children';
-          liveParentNode.appendChild(liveKids);
-        } else if (tempKids && liveKids.className !== tempKids.className) {
-          liveKids.className = tempKids.className;
-        }
-        return liveKids;
-      }
-
-      function insertNodeAtMatchingPos(liveParent, tempParent, tempNode, liveNode, existingById, useMoveBefore) {
-        const tempSibs = Array.from(tempParent.querySelectorAll(':scope > .wf-ed-node'));
-        const idx = tempSibs.indexOf(tempNode);
-        let refEl = null;
-        for (let i = idx + 1; i < tempSibs.length; i++) {
-          const sid = getNodeId(tempSibs[i]);
-          if (sid && existingById[sid] && existingById[sid].parentElement === liveParent) {
-            refEl = existingById[sid];
-            break;
-          }
-        }
-        if (useMoveBefore && liveNode.isConnected && typeof liveParent.moveBefore === 'function') {
-          liveParent.moveBefore(liveNode, refEl || null);
-        } else {
-          liveParent.insertBefore(liveNode, refEl || null);
-        }
-      }
-
-      function syncRowPreserveText(oldRow, newRow, isProtected) {
-        if (oldRow.className !== newRow.className) oldRow.className = newRow.className;
-        syncAttributes(oldRow, newRow);
-
-        const oldTxt = oldRow.querySelector(':scope > .wf-ed-text');
-        const newTxt = newRow.querySelector(':scope > .wf-ed-text');
-        if (!oldTxt || !newTxt) return;
-
-        const oldChildren = Array.from(oldRow.childNodes);
-        const oldSplit = oldChildren.indexOf(oldTxt);
-        const newChildren = Array.from(newRow.childNodes);
-        const newSplit = newChildren.indexOf(newTxt);
-        if (oldSplit < 0 || newSplit < 0) return;
-
-        const oldBefore = oldChildren.slice(0, oldSplit);
-        const oldAfter = oldChildren.slice(oldSplit + 1);
-        const newBefore = newChildren.slice(0, newSplit);
-        const newAfter = newChildren.slice(newSplit + 1);
-
-        // 仅当前缀（序号/折叠箭头/复选框）确实变化时才更新，避免干扰输入焦点
-        if (nodesHtmlSig(oldBefore) !== nodesHtmlSig(newBefore)) {
-          while (oldTxt.previousSibling) oldRow.removeChild(oldTxt.previousSibling);
-          newBefore.forEach(function(ch) { oldRow.insertBefore(ch.cloneNode(true), oldTxt); });
-        }
-        if (nodesHtmlSig(oldAfter) !== nodesHtmlSig(newAfter)) {
-          while (oldTxt.nextSibling) oldRow.removeChild(oldTxt.nextSibling);
-          newAfter.forEach(function(ch) { oldRow.appendChild(ch.cloneNode(true)); });
-        }
-
-        if (oldTxt.className !== newTxt.className) oldTxt.className = newTxt.className;
-        syncAttributes(oldTxt, newTxt);
-        if (oldTxt.innerHTML !== newTxt.innerHTML) {
-          if (!isProtected || oldTxt.textContent !== newTxt.textContent) {
-            const caret = isProtected ? getCaretOffset(oldTxt) : -1;
-            oldTxt.innerHTML = newTxt.innerHTML;
-            if (isProtected && caret >= 0) setCaretAtomic(oldTxt, caret);
-          }
-        }
-      }
-
-      function reconcileNodeList(liveParent, newParent, existingById, protectedId, isRoot, freshSet) {
-        if (isRoot) {
-          const liveBatch = liveParent.querySelector(':scope > .wf-batch-bar');
-          const newBatch = newParent.querySelector(':scope > .wf-batch-bar');
-          if (newBatch) {
-            if (liveBatch) {
-              if (liveBatch.innerHTML !== newBatch.innerHTML) liveBatch.innerHTML = newBatch.innerHTML;
-            } else {
-              liveParent.insertBefore(newBatch.cloneNode(true), liveParent.firstChild);
-            }
-          } else if (liveBatch) {
-            liveBatch.remove();
-          }
-        }
-
-        const newNodes = Array.from(newParent.querySelectorAll(':scope > .wf-ed-node'));
-        const liveNodes = Array.from(liveParent.querySelectorAll(':scope > .wf-ed-node'));
-
-        const desiredIds = new Set();
-        newNodes.forEach(function(nn) {
-          const id = getNodeId(nn);
-          if (id) desiredIds.add(id);
-        });
-
-        const protectedElGlobal = protectedId ? existingById[protectedId] : null;
-
-        const seenLive = {};
-        liveNodes.forEach(function(ln) {
-          if (ln.parentElement !== liveParent) return;
-          const id = getNodeId(ln);
-          if (!id || !desiredIds.has(id)) {
-            if (!(protectedElGlobal && (ln === protectedElGlobal || ln.contains(protectedElGlobal)))) {
-              ln.remove();
-            }
-            return;
-          }
-          if (!seenLive[id]) {
-            seenLive[id] = ln;
-          } else {
-            const keepCur = protectedElGlobal && (ln === protectedElGlobal || ln.contains(protectedElGlobal));
-            if (keepCur) {
-              seenLive[id].remove();
-              seenLive[id] = ln;
-            } else {
-              ln.remove();
-            }
-          }
-        });
-        Object.keys(seenLive).forEach(function(id) {
-          indexSubtree(seenLive[id], existingById, true);
-        });
-
-        const currentLiveNodes = Array.from(liveParent.querySelectorAll(':scope > .wf-ed-node'));
-        const protectedBranchEl = protectedElGlobal
-          ? (currentLiveNodes.find(function(ln) { return ln === protectedElGlobal || ln.contains(protectedElGlobal); }) || null)
-          : null;
-
-        function materializeChild(nn) {
-          const id = getNodeId(nn);
-          let liveChild = id ? existingById[id] : null;
-          if (!liveChild) {
-            liveChild = nn.cloneNode(true);
-            markSubtreeFresh(liveChild, freshSet);
-            if (id) indexSubtree(liveChild, existingById, true);
-          }
-          return liveChild;
-        }
-
-        function placeBeforeRef(childEl, refEl) {
-          if (childEl === refEl) return;
-          if (childEl.parentElement === liveParent && childEl.nextElementSibling === refEl) return;
-          if (childEl.isConnected && typeof liveParent.moveBefore === 'function' && protectedElGlobal && (childEl === protectedElGlobal || childEl.contains(protectedElGlobal))) {
-            liveParent.moveBefore(childEl, refEl || null);
-          } else {
-            liveParent.insertBefore(childEl, refEl || null);
-          }
-        }
-
-        const targetIdx = protectedBranchEl
-          ? newNodes.findIndex(function(nn) { return getNodeId(nn) === getNodeId(protectedBranchEl); })
-          : -1;
-
-        if (protectedBranchEl && targetIdx >= 0) {
-          for (let i = 0; i < targetIdx; i++) {
-            placeBeforeRef(materializeChild(newNodes[i]), protectedBranchEl);
-          }
-          let backRef = null;
-          for (let i = newNodes.length - 1; i > targetIdx; i--) {
-            const childEl = materializeChild(newNodes[i]);
-            placeBeforeRef(childEl, backRef);
-            backRef = childEl;
-          }
-        } else {
-          let backRef = null;
-          for (let i = newNodes.length - 1; i >= 0; i--) {
-            const childEl = materializeChild(newNodes[i]);
-            placeBeforeRef(childEl, backRef);
-            backRef = childEl;
-          }
-        }
-
-        newNodes.forEach(function(nn) {
-          const id = getNodeId(nn);
-          const liveChild = id ? existingById[id] : null;
-          if (!liveChild || freshSet.has(liveChild)) return;
-
-          const liveRow = liveChild.querySelector(':scope > .wf-ed-row');
-          const newRow = nn.querySelector(':scope > .wf-ed-row');
-          if (liveRow && newRow) {
-            syncRowPreserveText(liveRow, newRow, id === protectedId);
-          }
-
-          const liveKids = liveChild.querySelector(':scope > .wf-ed-children');
-          const newKids = nn.querySelector(':scope > .wf-ed-children');
-          if (newKids) {
-            if (liveKids) {
-              if (liveKids.className !== newKids.className) liveKids.className = newKids.className;
-              reconcileNodeList(liveKids, newKids, existingById, protectedId, false, freshSet);
-            } else {
-              const clonedKids = newKids.cloneNode(true);
-              markSubtreeFresh(clonedKids, freshSet);
-              liveChild.appendChild(clonedKids);
-              indexSubtree(clonedKids, existingById, true);
-            }
-          } else if (liveKids) {
-            if (!(protectedElGlobal && liveKids.contains(protectedElGlobal))) {
-              liveKids.remove();
-            }
-          }
-        });
-      }
-
-      const _prevRenderOutliner_kb = window.renderOutliner;
-      renderOutliner = function(ctx, focusId) {
-        const wrap = getWrapEl(ctx);
-        const isRO = (ctx === 'note') ? !state.noteEditMode : !state.cardEditMode;
-        const curMode = String((typeof editorMode !== 'undefined' && editorMode[ctx]) || '');
-
-        if (!wrap || !wrap.isConnected || isRO || wrap.children.length === 0 || (wrap.dataset.wfLastMode && wrap.dataset.wfLastMode !== curMode)) {
-          _prevRenderOutliner_kb.apply(this, arguments);
-          if (wrap) wrap.dataset.wfLastMode = curMode;
-          return;
-        }
-
-        const prevActive = document.activeElement;
-        const wasFocusedInWrap = !!(prevActive && wrap.contains(prevActive) && prevActive.classList && prevActive.classList.contains('wf-ed-text'));
-        const prevId = wasFocusedInWrap ? (prevActive.dataset.id || '') : '';
-        const targetId = focusId || prevId;
-
-        if (!wasFocusedInWrap && !focusId) {
-          _prevRenderOutliner_kb.apply(this, arguments);
-          wrap.dataset.wfLastMode = curMode;
-          return;
-        }
-
-        const savedCaret = wasFocusedInWrap ? getCaretOffset(prevActive) : -1;
-
-        const wrapId = wrap.id;
-        const tempWrap = document.createElement('div');
-        tempWrap.style.display = 'none';
-        tempWrap.id = wrapId;
-        wrap.id = '__wf_live_hold_' + ctx;
-        document.body.appendChild(tempWrap);
-        try {
-          _prevRenderOutliner_kb.call(this, ctx, '');
-        } finally {
-          wrap.id = wrapId;
-          tempWrap.remove();
-        }
-
-        wrap.dataset.wfLastMode = curMode;
-
-        try {
-          const tempTargetNode = findTempNodeById(tempWrap, targetId);
-          if (!tempTargetNode || tempTargetNode.closest('.wf-ed-children.collapsed')) {
-            _prevRenderOutliner_kb.call(this, ctx, focusId);
-            return;
-          }
-
-          const existingById = {};
-          if (wasFocusedInWrap && prevId) {
-            const activeNodeEl = prevActive.closest('.wf-ed-node');
-            if (activeNodeEl && wrap.contains(activeNodeEl)) {
-              existingById[prevId] = activeNodeEl;
-              indexSubtree(activeNodeEl, existingById, true);
-            }
-          }
-          indexSubtree(wrap, existingById, false);
-
-          const freshSet = new WeakSet();
-          const prevStillExists = !!(prevId && findTempNodeById(tempWrap, prevId));
-          let activeElAfter = null;
-
-          if (targetId !== prevId) {
-            const existedBefore = !!existingById[targetId];
-            if (prevStillExists) {
-              // 场景 A（Enter 换行）：上一行依然存在 -> 先保持上一行焦点完成所有 DOM 更新，最后一次性原子移交焦点到新行
-              reconcileNodeList(wrap, tempWrap, existingById, prevId, true, freshSet);
-              const liveTarget = existingById[targetId] || (wrap.querySelector('.wf-ed-text[data-id="' + targetId + '"]')?.closest('.wf-ed-node'));
-              const liveTxt = liveTarget ? liveTarget.querySelector(':scope > .wf-ed-row > .wf-ed-text') : null;
-              if (liveTxt) {
-                focusEditableAtomic(liveTxt, existedBefore ? 'end' : 'start');
-                activeElAfter = liveTxt;
-              }
-            } else {
-              // 场景 B（Backspace 删除当前行）：旧行即将移除 -> 先把焦点原子移交到目标行，再清理旧行
-              if (existedBefore) {
-                const liveTarget = existingById[targetId];
-                const liveTxt = liveTarget.querySelector(':scope > .wf-ed-row > .wf-ed-text');
-                const tempTxt = tempTargetNode.querySelector(':scope > .wf-ed-row > .wf-ed-text');
-                let targetCaret = 'end';
-                if (liveTxt && tempTxt && tempTxt.textContent.length > liveTxt.textContent.length) {
-                  targetCaret = liveTxt.textContent.length;
-                  liveTxt.innerHTML = tempTxt.innerHTML;
-                }
-                focusEditableAtomic(liveTxt, targetCaret);
-                activeElAfter = liveTxt;
-              } else {
-                const tempParentId = getNodeParentContainerId(tempTargetNode, tempWrap);
-                const liveNewParent = ensureLiveParent(wrap, tempWrap, existingById, tempParentId);
-                if (liveNewParent) {
-                  const liveNewNode = tempTargetNode.cloneNode(true);
-                  markSubtreeFresh(liveNewNode, freshSet);
-                  insertNodeAtMatchingPos(liveNewParent, tempTargetNode.parentElement, tempTargetNode, liveNewNode, existingById, false);
-                  indexSubtree(liveNewNode, existingById, true);
-                  const liveNewTxt = liveNewNode.querySelector(':scope > .wf-ed-row > .wf-ed-text');
-                  focusEditableAtomic(liveNewTxt, 'start');
-                  activeElAfter = liveNewTxt;
-                }
-              }
-              reconcileNodeList(wrap, tempWrap, existingById, targetId, true, freshSet);
-            }
-          } else {
-            // 场景 C（Tab / ⇥ 缩进 / ⇤ 退回 / 原地更新）
-            const liveTargetNode = existingById[targetId];
-            if (!liveTargetNode) {
-              _prevRenderOutliner_kb.call(this, ctx, focusId);
-              return;
-            }
-            const tempParentId = getNodeParentContainerId(tempTargetNode, tempWrap);
-            const oldParentId = getNodeParentContainerId(liveTargetNode, wrap);
-            if (oldParentId !== tempParentId) {
-              const liveNewParent = ensureLiveParent(wrap, tempWrap, existingById, tempParentId);
-              if (!liveNewParent) {
-                _prevRenderOutliner_kb.call(this, ctx, focusId);
-                return;
-              }
-              if (typeof liveNewParent.moveBefore === 'function') {
-                insertNodeAtMatchingPos(liveNewParent, tempTargetNode.parentElement, tempTargetNode, liveTargetNode, existingById, true);
-                activeElAfter = liveTargetNode.querySelector(':scope > .wf-ed-row > .wf-ed-text');
-              } else {
-                const clonedTarget = tempTargetNode.cloneNode(true);
-                markSubtreeFresh(clonedTarget, freshSet);
-                insertNodeAtMatchingPos(liveNewParent, tempTargetNode.parentElement, tempTargetNode, clonedTarget, existingById, false);
-                const clonedTxt = clonedTarget.querySelector(':scope > .wf-ed-row > .wf-ed-text');
-                focusEditableAtomic(clonedTxt, savedCaret >= 0 ? savedCaret : 'end');
-                liveTargetNode.remove();
-                indexSubtree(clonedTarget, existingById, true);
-                activeElAfter = clonedTxt;
-              }
-            } else {
-              activeElAfter = liveTargetNode.querySelector(':scope > .wf-ed-row > .wf-ed-text');
-            }
-            reconcileNodeList(wrap, tempWrap, existingById, targetId, true, freshSet);
-          }
-
-          if (focusId && activeElAfter) {
-            ensureVisibleAboveKb(activeElAfter, wrap);
-          }
-        } catch (err) {
-          console.error('Outliner keep-kb fallback:', err);
-          _prevRenderOutliner_kb.call(this, ctx, focusId);
-        }
-      };
-      window.renderOutliner = renderOutliner;
-    })();
+    
     /* ========== 手机版：自动同步电脑端设置的看板背景色 ========== */
   (function syncMobileBoardBg() {
     function applyBgM() {
@@ -8622,7 +8106,748 @@
         }
       });
     })();
-    
+    /* ========== 手机版：单编辑框大纲引擎（Enter / Backspace / ⇤ / ⇥ 永不跨框失焦，彻底不收键盘） ========== */
+    (function setupMobileSingleHostOutliner() {
+      if (typeof window.renderOutliner !== 'function') return;
+
+      const oldSt = document.getElementById('wfSingleHostStyleM');
+      if (oldSt) oldSt.remove();
+      const st = document.createElement('style');
+      st.id = 'wfSingleHostStyleM';
+      st.textContent =
+        '#mnOutliner, #mcOutliner { outline:none !important; }' +
+        '#mnOutliner[contenteditable="true"], #mcOutliner[contenteditable="true"] { -webkit-user-modify:read-write; }' +
+        '#mnOutliner .wf-ed-row > :not(.wf-ed-text), #mcOutliner .wf-ed-row > :not(.wf-ed-text) { user-select:none; -webkit-user-select:none; }' +
+        '#mnOutliner .wf-ed-text, #mcOutliner .wf-ed-text { min-height:1.45em; min-width:28px; word-break:break-word; }' +
+        '#mnOutliner .wf-todo-cb-wrap, #mcOutliner .wf-todo-cb-wrap { display:inline-flex; align-items:center; flex:0 0 auto; }';
+      document.head.appendChild(st);
+
+      const _lastLineId = { note: '', card: '' };
+      const _composing = { note: false, card: false };
+      const _handled = { enterTs: 0, bsTs: 0 };
+      let _pendingSplit = null;
+
+      function getWrapEl(ctx) {
+        return document.getElementById(ctx === 'note' ? 'mnOutliner' : 'mcOutliner');
+      }
+
+      function isEditableCtx(ctx) {
+        return ctx === 'note' ? !!state.noteEditMode : !!state.cardEditMode;
+      }
+
+      function makeId() {
+        return typeof genWfId === 'function'
+          ? genWfId()
+          : ('wf_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6));
+      }
+
+      function escStr(s) {
+        if (typeof esc === 'function') return esc(s);
+        return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+      }
+
+      function cleanLineHtml(raw) {
+        const h = String(raw || '').replace(/<br\s+data-wf-empty="1"\s*\/?>/gi, '');
+        if (h === '<br>' || h === '<br/>' || h === '<br />') return '';
+        return h;
+      }
+
+      function isLineEmpty(el) {
+        if (!el) return true;
+        const txt = (el.textContent || '').replace(/[\u00a0\u200b]/g, '').trim();
+        return txt === '' && !el.querySelector('img');
+      }
+
+      function findNodePath(list, targetId, parentNode, parentList, parentIndex) {
+        for (let i = 0; i < (list || []).length; i++) {
+          const n = list[i];
+          if (n && n.id === targetId) {
+            return {
+              list: list, index: i, node: n,
+              parentNode: parentNode || null,
+              parentList: parentList || null,
+              parentIndex: parentIndex
+            };
+          }
+          if (n && n.children && n.children.length) {
+            const sub = findNodePath(n.children, targetId, n, list, i);
+            if (sub) return sub;
+          }
+        }
+        return null;
+      }
+
+      function getCurrentLineEl(wrap, ctx) {
+        const sel = window.getSelection();
+        if (sel && sel.rangeCount > 0 && sel.anchorNode) {
+          const node = sel.anchorNode;
+          const el = node.nodeType === 1 ? node : node.parentElement;
+          if (el && wrap.contains(el)) {
+            const txt = el.closest('.wf-ed-text');
+            if (txt && wrap.contains(txt)) {
+              if (txt.dataset.id) _lastLineId[ctx] = txt.dataset.id;
+              return txt;
+            }
+          }
+        }
+        if (_lastLineId[ctx]) {
+          const prev = wrap.querySelector('.wf-ed-text[data-id="' + _lastLineId[ctx] + '"]');
+          if (prev) return prev;
+        }
+        return null;
+      }
+
+      function getCaretTextOffset(lineEl) {
+        try {
+          const sel = window.getSelection();
+          if (!sel || !sel.rangeCount) return -1;
+          const r = sel.getRangeAt(0);
+          if (!lineEl.contains(r.startContainer)) return -1;
+          const pre = document.createRange();
+          pre.setStart(lineEl, 0);
+          pre.setEnd(r.startContainer, r.startOffset);
+          return pre.toString().length;
+        } catch (e) {
+          return -1;
+        }
+      }
+
+      function isCaretAtStart(lineEl) {
+        try {
+          const sel = window.getSelection();
+          if (!sel || !sel.rangeCount || !sel.isCollapsed) return false;
+          const r = sel.getRangeAt(0);
+          if (!lineEl.contains(r.startContainer)) return false;
+          const pre = document.createRange();
+          pre.setStart(lineEl, 0);
+          pre.setEnd(r.startContainer, r.startOffset);
+          if (pre.toString().replace(/[\u00a0\u200b]/g, '') !== '') return false;
+          const frag = pre.cloneContents();
+          if (frag.querySelector && frag.querySelector('img')) return false;
+          return true;
+        } catch (e) {
+          return false;
+        }
+      }
+
+      function placeCaretAtStart(el) {
+        try {
+          const sel = window.getSelection();
+          if (!sel || !el) return;
+          const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, null);
+          const first = walker.nextNode();
+          if (first) sel.collapse(first, 0);
+          else sel.collapse(el, 0);
+        } catch (e) {}
+      }
+
+      function placeCaretAtEnd(el) {
+        try {
+          const sel = window.getSelection();
+          if (!sel || !el) return;
+          if (isLineEmpty(el)) {
+            sel.collapse(el, 0);
+            return;
+          }
+          let last = null;
+          const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, null);
+          let n;
+          while ((n = walker.nextNode())) last = n;
+          if (last) sel.collapse(last, last.nodeValue ? last.nodeValue.length : 0);
+          else sel.collapse(el, el.childNodes.length);
+        } catch (e) {}
+      }
+
+      function setCaretByTextOffset(el, offset) {
+        if (offset <= 0) { placeCaretAtStart(el); return; }
+        try {
+          const sel = window.getSelection();
+          if (!sel || !el) return;
+          let rem = offset;
+          const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, null);
+          let n;
+          while ((n = walker.nextNode())) {
+            const len = n.nodeValue ? n.nodeValue.length : 0;
+            if (rem <= len) {
+              sel.collapse(n, rem);
+              return;
+            }
+            rem -= len;
+          }
+          placeCaretAtEnd(el);
+        } catch (e) {}
+      }
+
+      function ensureVisibleAboveDock(el) {
+        if (!el || !el.isConnected) return;
+        try {
+          const dock = document.querySelector('.rt-toolbar.wf-kb-docked');
+          const rect = el.getBoundingClientRect();
+          const vvH = window.visualViewport ? window.visualViewport.height : window.innerHeight;
+          const limit = dock ? (dock.getBoundingClientRect().top - 10) : (vvH - 16);
+          if (rect.bottom > limit || rect.top < 48) {
+            el.scrollIntoView({ block: 'nearest' });
+          }
+        } catch (e) {}
+      }
+
+      function notifyChanged(ctx) {
+        if (typeof updateWordCount === 'function') {
+          try { updateWordCount(ctx); } catch (e) {}
+        }
+        if (typeof checkAndScheduleSaveM === 'function') {
+          try { checkAndScheduleSaveM(ctx); } catch (e) {}
+        } else if (typeof scheduleMobileAutoSave === 'function') {
+          try { scheduleMobileAutoSave(); } catch (e) {}
+        }
+      }
+
+      function syncAllDomToTree(ctx) {
+        const wrap = getWrapEl(ctx);
+        if (!wrap || typeof getWfTree !== 'function') return;
+        const tree = getWfTree(ctx);
+        const byId = {};
+        (function walk(ns) {
+          (ns || []).forEach(function(n) {
+            if (n && n.id) byId[n.id] = n;
+            if (n && n.children) walk(n.children);
+          });
+        })(tree);
+        wrap.querySelectorAll('.wf-ed-text[data-id]').forEach(function(el) {
+          const n = byId[el.dataset.id];
+          if (n) n.html = cleanLineHtml(el.innerHTML);
+        });
+      }
+
+      function refreshAcademicLabels(wrap, ctx) {
+        if (typeof editorMode === 'undefined' || editorMode[ctx] !== 'academic') return;
+        if (typeof getAcademicLabel !== 'function' || typeof getWfTree !== 'function') return;
+        const tree = getWfTree(ctx);
+        (function walk(ns, depth) {
+          (ns || []).forEach(function(n, idx) {
+            const txtEl = wrap.querySelector('.wf-ed-text[data-id="' + n.id + '"]');
+            if (txtEl) {
+              const row = txtEl.parentElement;
+              const box = row ? row.querySelector(':scope > .wf-ed-num-box') : null;
+              if (box) {
+                const wantCls = 'wf-ed-num-box lvl-' + Math.min(depth, 3);
+                const wantTxt = String(getAcademicLabel(depth, idx + 1));
+                if (box.className !== wantCls) box.className = wantCls;
+                if (box.textContent !== wantTxt) box.textContent = wantTxt;
+              }
+            }
+            if (n.children && n.children.length) walk(n.children, depth + 1);
+          });
+        })(tree, 0);
+      }
+
+      function refreshParentDecoration(wrap, parentNode) {
+        if (!parentNode || !parentNode.id) return;
+        const txtEl = wrap.querySelector('.wf-ed-text[data-id="' + parentNode.id + '"]');
+        const nodeEl = txtEl ? txtEl.closest('.wf-ed-node') : null;
+        if (!nodeEl) return;
+        const hasKids = !!(parentNode.children && parentNode.children.length > 0);
+        const row = nodeEl.querySelector(':scope > .wf-ed-row');
+        if (row) {
+          const tog = row.querySelector(':scope > .wf-ed-toggle');
+          if (tog) tog.textContent = hasKids ? (parentNode.collapsed ? '▸' : '▾') : '';
+          const dot = row.querySelector(':scope > .wf-ed-dot');
+          if (dot) dot.classList.toggle('has-kids', hasKids);
+        }
+        const kidsWrap = nodeEl.querySelector(':scope > .wf-ed-children');
+        if (!hasKids && kidsWrap) kidsWrap.remove();
+      }
+
+      function createSingleNodeEl(ctx, node, depth, idx) {
+        const mode = (typeof editorMode !== 'undefined' && editorMode[ctx]) || 'bullet';
+        const nodeEl = document.createElement('div');
+        nodeEl.className = 'wf-ed-node';
+
+        const row = document.createElement('div');
+        row.className = 'wf-ed-row' + (mode === 'todo' && node.done ? ' is-todo-done' : '');
+
+        const tog = document.createElement('span');
+        tog.className = 'wf-ed-toggle';
+        tog.setAttribute('contenteditable', 'false');
+        tog.setAttribute('onclick', "toggleWfNode('" + ctx + "','" + node.id + "')");
+        row.appendChild(tog);
+
+        if (mode === 'todo') {
+          const drag = document.createElement('span');
+          drag.className = 'wf-todo-drag';
+          drag.setAttribute('contenteditable', 'false');
+          drag.setAttribute('ontouchstart', "onWfTouchDragStartM(event,'" + ctx + "','" + node.id + "')");
+          drag.textContent = '⋮⋮';
+          row.appendChild(drag);
+
+          const cbWrap = document.createElement('span');
+          cbWrap.className = 'wf-todo-cb-wrap';
+          cbWrap.setAttribute('contenteditable', 'false');
+          cbWrap.innerHTML = '<input type="checkbox" class="wf-todo-cb" ' + (node.done ? 'checked' : '') + ' onclick="event.stopPropagation();" onchange="toggleWfTodoCheckM(\'' + ctx + '\',\'' + node.id + '\', this.checked)">';
+          row.appendChild(cbWrap);
+        } else if (mode === 'academic') {
+          const num = document.createElement('span');
+          num.className = 'wf-ed-num-box lvl-' + Math.min(depth, 3);
+          num.setAttribute('contenteditable', 'false');
+          num.textContent = typeof getAcademicLabel === 'function' ? String(getAcademicLabel(depth, idx + 1)) : ((idx + 1) + '.');
+          row.appendChild(num);
+        } else {
+          const dot = document.createElement('span');
+          dot.className = 'wf-ed-dot';
+          dot.setAttribute('contenteditable', 'false');
+          row.appendChild(dot);
+        }
+
+        const txt = document.createElement('div');
+        txt.className = 'wf-ed-text';
+        txt.dataset.id = node.id;
+        if (mode === 'todo') txt.dataset.ph = '输入待办事项...';
+        txt.innerHTML = node.html ? node.html : '<br data-wf-empty="1">';
+        row.appendChild(txt);
+
+        if (mode === 'todo' && node.done && node.doneDate) {
+          const dt = document.createElement('span');
+          dt.className = 'wf-todo-date';
+          dt.setAttribute('contenteditable', 'false');
+          dt.setAttribute('onclick', "event.stopPropagation();editWfTodoDateM('" + ctx + "','" + node.id + "')");
+          dt.textContent = '✓ ' + node.doneDate;
+          row.appendChild(dt);
+        }
+
+        nodeEl.appendChild(row);
+        return nodeEl;
+      }
+
+      // 将渲染后的大纲转为「单一 contenteditable 宿主」，彻底杜绝跨框失焦
+      function prepareSingleHostDom(wrap, ctx) {
+        if (!wrap) return;
+        const editable = isEditableCtx(ctx);
+        wrap.setAttribute('contenteditable', editable ? 'true' : 'false');
+
+        wrap.querySelectorAll('.wf-ed-text').forEach(function(el) {
+          el.removeAttribute('contenteditable');
+          el.removeAttribute('oninput');
+          el.removeAttribute('onkeydown');
+          if (editable && isLineEmpty(el)) {
+            el.innerHTML = '<br data-wf-empty="1">';
+          }
+        });
+
+        wrap.querySelectorAll('.wf-ed-toggle, .wf-ed-dot, .wf-ed-num-box, .wf-todo-drag, .wf-todo-date').forEach(function(el) {
+          el.setAttribute('contenteditable', 'false');
+        });
+
+        wrap.querySelectorAll('.wf-todo-cb').forEach(function(cb) {
+          if (!cb.parentElement || !cb.parentElement.classList.contains('wf-todo-cb-wrap')) {
+            const sp = document.createElement('span');
+            sp.className = 'wf-todo-cb-wrap';
+            sp.setAttribute('contenteditable', 'false');
+            cb.parentNode.insertBefore(sp, cb);
+            sp.appendChild(cb);
+          } else {
+            cb.parentElement.setAttribute('contenteditable', 'false');
+          }
+        });
+      }
+
+      function indentSurgical(ctx, explicitId) {
+        const wrap = getWrapEl(ctx);
+        if (!wrap || !isEditableCtx(ctx) || typeof getWfTree !== 'function') return false;
+        const lineEl = explicitId
+          ? wrap.querySelector('.wf-ed-text[data-id="' + explicitId + '"]')
+          : getCurrentLineEl(wrap, ctx);
+        if (!lineEl) return false;
+        const id = lineEl.dataset.id;
+        const tree = getWfTree(ctx);
+        const f = findNodePath(tree, id, null, null, -1);
+        if (!f || f.index <= 0) return false;
+
+        const savedOffset = getCaretTextOffset(lineEl);
+        f.node.html = cleanLineHtml(lineEl.innerHTML);
+
+        const prevSib = f.list[f.index - 1];
+        prevSib.children = prevSib.children || [];
+        prevSib.collapsed = false;
+        const moved = f.list.splice(f.index, 1)[0];
+        prevSib.children.push(moved);
+
+        const nodeEl = lineEl.closest('.wf-ed-node');
+        const prevTxt = wrap.querySelector('.wf-ed-text[data-id="' + prevSib.id + '"]');
+        const prevNodeEl = prevTxt ? prevTxt.closest('.wf-ed-node') : null;
+        if (!nodeEl || !prevNodeEl) return false;
+
+        let kidsWrap = prevNodeEl.querySelector(':scope > .wf-ed-children');
+        if (!kidsWrap) {
+          kidsWrap = document.createElement('div');
+          kidsWrap.className = 'wf-ed-children';
+          prevNodeEl.appendChild(kidsWrap);
+        } else {
+          kidsWrap.classList.remove('collapsed');
+        }
+        kidsWrap.appendChild(nodeEl);
+
+        refreshParentDecoration(wrap, prevSib);
+        refreshAcademicLabels(wrap, ctx);
+
+        _lastLineId[ctx] = id;
+        if (savedOffset >= 0) setCaretByTextOffset(lineEl, savedOffset);
+        else placeCaretAtEnd(lineEl);
+        notifyChanged(ctx);
+        return true;
+      }
+
+      function outdentSurgical(ctx, explicitId) {
+        const wrap = getWrapEl(ctx);
+        if (!wrap || !isEditableCtx(ctx) || typeof getWfTree !== 'function') return false;
+        const lineEl = explicitId
+          ? wrap.querySelector('.wf-ed-text[data-id="' + explicitId + '"]')
+          : getCurrentLineEl(wrap, ctx);
+        if (!lineEl) return false;
+        const id = lineEl.dataset.id;
+        const tree = getWfTree(ctx);
+        const f = findNodePath(tree, id, null, null, -1);
+        if (!f || !f.parentNode || !f.parentList) return false;
+
+        const savedOffset = getCaretTextOffset(lineEl);
+        f.node.html = cleanLineHtml(lineEl.innerHTML);
+
+        const moved = f.list.splice(f.index, 1)[0];
+        f.parentList.splice(f.parentIndex + 1, 0, moved);
+
+        const nodeEl = lineEl.closest('.wf-ed-node');
+        const parentTxt = wrap.querySelector('.wf-ed-text[data-id="' + f.parentNode.id + '"]');
+        const parentNodeEl = parentTxt ? parentTxt.closest('.wf-ed-node') : null;
+        if (!nodeEl || !parentNodeEl) return false;
+
+        parentNodeEl.after(nodeEl);
+        refreshParentDecoration(wrap, f.parentNode);
+        refreshAcademicLabels(wrap, ctx);
+
+        _lastLineId[ctx] = id;
+        if (savedOffset >= 0) setCaretByTextOffset(lineEl, savedOffset);
+        else placeCaretAtEnd(lineEl);
+        notifyChanged(ctx);
+        return true;
+      }
+
+      function handleEnterSurgical(ctx, lineEl) {
+        const wrap = getWrapEl(ctx);
+        if (!wrap || !lineEl || typeof getWfTree !== 'function') return;
+        const id = lineEl.dataset.id;
+        const tree = getWfTree(ctx);
+        const f = findNodePath(tree, id, null, null, -1);
+        if (!f) return;
+
+        // 已缩进的空行再按一次回车：自动往外退回上一级
+        if (isLineEmpty(lineEl) && f.parentNode && (!f.node.children || !f.node.children.length)) {
+          outdentSurgical(ctx, id);
+          return;
+        }
+
+        let tailHtml = '';
+        const sel = window.getSelection();
+        if (sel && sel.rangeCount > 0) {
+          const r = sel.getRangeAt(0);
+          if (lineEl.contains(r.startContainer) && lineEl.contains(r.endContainer)) {
+            if (!r.collapsed) r.deleteContents();
+            const tailRange = document.createRange();
+            tailRange.setStart(r.endContainer, r.endOffset);
+            tailRange.setEnd(lineEl, lineEl.childNodes.length);
+            const frag = tailRange.extractContents();
+            const tmp = document.createElement('div');
+            tmp.appendChild(frag);
+            tailHtml = cleanLineHtml(tmp.innerHTML);
+          }
+        }
+
+        f.node.html = cleanLineHtml(lineEl.innerHTML);
+        if (isLineEmpty(lineEl)) lineEl.innerHTML = '<br data-wf-empty="1">';
+
+        const newNode = { id: makeId(), html: tailHtml, collapsed: false, children: [] };
+        f.list.splice(f.index + 1, 0, newNode);
+
+        let depth = 0;
+        let p = lineEl.closest('.wf-ed-node')?.parentElement;
+        while (p && p !== wrap) {
+          if (p.classList && p.classList.contains('wf-ed-children')) depth++;
+          p = p.parentElement;
+        }
+
+        const nodeEl = lineEl.closest('.wf-ed-node');
+        const newNodeEl = createSingleNodeEl(ctx, newNode, depth, f.index + 1);
+        nodeEl.after(newNodeEl);
+
+        refreshAcademicLabels(wrap, ctx);
+
+        const newTxt = newNodeEl.querySelector(':scope > .wf-ed-row > .wf-ed-text');
+        _lastLineId[ctx] = newNode.id;
+        placeCaretAtStart(newTxt);
+        ensureVisibleAboveDock(newTxt);
+        notifyChanged(ctx);
+      }
+
+      function handleBackspaceAtStartSurgical(ctx, lineEl) {
+        const wrap = getWrapEl(ctx);
+        if (!wrap || !lineEl || typeof getWfTree !== 'function') return;
+        const id = lineEl.dataset.id;
+        const tree = getWfTree(ctx);
+        const f = findNodePath(tree, id, null, null, -1);
+        if (!f) return;
+
+        const visibleTexts = Array.from(wrap.querySelectorAll('.wf-ed-text')).filter(function(el) {
+          return !el.closest('.wf-ed-children.collapsed');
+        });
+        const vIdx = visibleTexts.indexOf(lineEl);
+        const hasKids = !!(f.node.children && f.node.children.length > 0);
+
+        // 1. 当前为空行且无子节点：先将光标移至上一行，再删当前行（不丢失键盘）
+        if (isLineEmpty(lineEl) && !hasKids) {
+          if (tree.length === 1 && (!tree[0].children || !tree[0].children.length)) return;
+          const prevTxt = vIdx > 0 ? visibleTexts[vIdx - 1] : (visibleTexts[1] || null);
+          if (prevTxt) {
+            _lastLineId[ctx] = prevTxt.dataset.id || '';
+            placeCaretAtEnd(prevTxt);
+          }
+          const nodeEl = lineEl.closest('.wf-ed-node');
+          f.list.splice(f.index, 1);
+          if (nodeEl) nodeEl.remove();
+          if (f.parentNode) refreshParentDecoration(wrap, f.parentNode);
+          refreshAcademicLabels(wrap, ctx);
+          notifyChanged(ctx);
+          return;
+        }
+
+        // 2. 当前行有文字但光标在最开头且无子节点：合并到上一行末尾
+        if (!hasKids && vIdx > 0) {
+          const prevTxt = visibleTexts[vIdx - 1];
+          const prevId = prevTxt.dataset.id;
+          const prevF = findNodePath(tree, prevId, null, null, -1);
+          if (!prevF) return;
+
+          const prevWasEmpty = isLineEmpty(prevTxt);
+          const prevLen = prevWasEmpty ? 0 : (prevTxt.textContent || '').length;
+          if (prevWasEmpty) prevTxt.innerHTML = '';
+          else prevTxt.querySelectorAll('br[data-wf-empty="1"]').forEach(function(b) { b.remove(); });
+          lineEl.querySelectorAll('br[data-wf-empty="1"]').forEach(function(b) { b.remove(); });
+
+          while (lineEl.firstChild) prevTxt.appendChild(lineEl.firstChild);
+          prevF.node.html = cleanLineHtml(prevTxt.innerHTML);
+
+          const nodeEl = lineEl.closest('.wf-ed-node');
+          f.list.splice(f.index, 1);
+          if (nodeEl) nodeEl.remove();
+          if (f.parentNode) refreshParentDecoration(wrap, f.parentNode);
+          refreshAcademicLabels(wrap, ctx);
+
+          _lastLineId[ctx] = prevId;
+          setCaretByTextOffset(prevTxt, prevLen);
+          notifyChanged(ctx);
+        }
+      }
+
+      // 绑定单个大纲宿主的事件委托（涵盖物理键盘 + 安卓各类中文输入法）
+      function bindHostEvents(ctx) {
+        const wrap = getWrapEl(ctx);
+        if (!wrap || wrap.dataset.wfSingleHostBound === '1') return;
+        wrap.dataset.wfSingleHostBound = '1';
+
+        wrap.addEventListener('compositionstart', function() { _composing[ctx] = true; });
+        wrap.addEventListener('compositionend', function() {
+          _composing[ctx] = false;
+          const lineEl = getCurrentLineEl(wrap, ctx);
+          if (lineEl && typeof getWfTree === 'function') {
+            const f = findNodePath(getWfTree(ctx), lineEl.dataset.id, null, null, -1);
+            if (f) f.node.html = cleanLineHtml(lineEl.innerHTML);
+          }
+          notifyChanged(ctx);
+        });
+
+        wrap.addEventListener('keydown', function(e) {
+          if (!isEditableCtx(ctx)) return;
+          if (e.isComposing || e.keyCode === 229) return;
+          const lineEl = getCurrentLineEl(wrap, ctx);
+          if (!lineEl) return;
+
+          if (e.key === 'Enter' && !e.shiftKey) {
+            e.preventDefault();
+            e.stopPropagation();
+            _handled.enterTs = Date.now();
+            handleEnterSurgical(ctx, lineEl);
+          } else if (e.key === 'Tab') {
+            e.preventDefault();
+            e.stopPropagation();
+            if (e.shiftKey) outdentSurgical(ctx, lineEl.dataset.id);
+            else indentSurgical(ctx, lineEl.dataset.id);
+          } else if (e.key === 'Backspace' && isCaretAtStart(lineEl)) {
+            e.preventDefault();
+            e.stopPropagation();
+            _handled.bsTs = Date.now();
+            handleBackspaceAtStartSurgical(ctx, lineEl);
+          }
+        });
+
+        // 捕获安卓中文输入法跳过 keydown（发 keyCode 229）的换行与退格事件
+        wrap.addEventListener('beforeinput', function(e) {
+          if (!isEditableCtx(ctx)) return;
+          const lineEl = getCurrentLineEl(wrap, ctx);
+          if (!lineEl) return;
+
+          if (e.inputType === 'insertParagraph' || e.inputType === 'insertLineBreak') {
+            if (Date.now() - _handled.enterTs < 90) {
+              if (e.cancelable) e.preventDefault();
+              return;
+            }
+            if (e.cancelable) {
+              e.preventDefault();
+              _handled.enterTs = Date.now();
+              handleEnterSurgical(ctx, lineEl);
+            } else {
+              _pendingSplit = { ctx: ctx, id: lineEl.dataset.id };
+            }
+          } else if (e.inputType === 'deleteContentBackward' && isCaretAtStart(lineEl)) {
+            if (Date.now() - _handled.bsTs < 90) {
+              if (e.cancelable) e.preventDefault();
+              return;
+            }
+            if (e.cancelable) {
+              e.preventDefault();
+              _handled.bsTs = Date.now();
+              handleBackspaceAtStartSurgical(ctx, lineEl);
+            }
+          }
+        });
+
+        wrap.addEventListener('input', function() {
+          if (!isEditableCtx(ctx)) return;
+          const lineEl = getCurrentLineEl(wrap, ctx);
+          if (!lineEl) return;
+
+          // 兜底：若个别安卓输入法强行往行内插入了换行符，原地拆成新行
+          if (_pendingSplit && _pendingSplit.ctx === ctx && _pendingSplit.id === lineEl.dataset.id) {
+            _pendingSplit = null;
+            const brs = Array.from(lineEl.querySelectorAll('br:not([data-wf-empty="1"]), div, p'));
+            if (brs.length) {
+              const first = brs[0];
+              const tailRange = document.createRange();
+              tailRange.setStartAfter(first);
+              tailRange.setEnd(lineEl, lineEl.childNodes.length);
+              const frag = tailRange.extractContents();
+              first.remove();
+              const tmp = document.createElement('div');
+              tmp.appendChild(frag);
+              const tailHtml = cleanLineHtml(tmp.innerHTML);
+
+              const tree = getWfTree(ctx);
+              const f = findNodePath(tree, lineEl.dataset.id, null, null, -1);
+              if (f) {
+                f.node.html = cleanLineHtml(lineEl.innerHTML);
+                if (isLineEmpty(lineEl)) lineEl.innerHTML = '<br data-wf-empty="1">';
+                const newNode = { id: makeId(), html: tailHtml, collapsed: false, children: [] };
+                f.list.splice(f.index + 1, 0, newNode);
+                let depth = 0;
+                let p = lineEl.closest('.wf-ed-node')?.parentElement;
+                while (p && p !== wrap) {
+                  if (p.classList && p.classList.contains('wf-ed-children')) depth++;
+                  p = p.parentElement;
+                }
+                const newNodeEl = createSingleNodeEl(ctx, newNode, depth, f.index + 1);
+                lineEl.closest('.wf-ed-node').after(newNodeEl);
+                refreshAcademicLabels(wrap, ctx);
+                const newTxt = newNodeEl.querySelector(':scope > .wf-ed-row > .wf-ed-text');
+                _lastLineId[ctx] = newNode.id;
+                placeCaretAtStart(newTxt);
+                ensureVisibleAboveDock(newTxt);
+                notifyChanged(ctx);
+                return;
+              }
+            }
+          }
+
+          if (!_composing[ctx] && isLineEmpty(lineEl)) {
+            if (lineEl.innerHTML !== '<br data-wf-empty="1">') {
+              lineEl.innerHTML = '<br data-wf-empty="1">';
+              placeCaretAtStart(lineEl);
+            }
+          }
+          if (typeof getWfTree === 'function') {
+            const f = findNodePath(getWfTree(ctx), lineEl.dataset.id, null, null, -1);
+            if (f) f.node.html = cleanLineHtml(lineEl.innerHTML);
+          }
+          notifyChanged(ctx);
+        });
+      }
+
+      // 接管工具栏 ⇤ / ⇥ 按钮，走单编辑框移动（不重建列表、不收键盘）
+      document.addEventListener('click', function(e) {
+        const btn = e.target && e.target.closest ? e.target.closest('.wf-m-indent-group button') : null;
+        if (!btn) return;
+        const ov = btn.closest('#mNoteOverlay, #mCardOverlay');
+        if (!ov) return;
+        const ctx = ov.id === 'mNoteOverlay' ? 'note' : 'card';
+        const txt = (btn.textContent || '').trim();
+        if (txt === '⇥') {
+          e.preventDefault();
+          e.stopPropagation();
+          if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation();
+          indentSurgical(ctx);
+        } else if (txt === '⇤') {
+          e.preventDefault();
+          e.stopPropagation();
+          if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation();
+          outdentSurgical(ctx);
+        }
+      }, true);
+
+      // 追踪光标当前所在行（供 ⇤ / ⇥ 按钮准确识别）
+      document.addEventListener('selectionchange', function() {
+        ['note', 'card'].forEach(function(ctx) {
+          const wrap = getWrapEl(ctx);
+          if (wrap && document.activeElement === wrap) {
+            getCurrentLineEl(wrap, ctx);
+          }
+        });
+      });
+
+      // 包装 renderOutliner：每次整体渲染（打开/切模式/勾选）后自动转为单宿主模式
+      const _prevRender_sh = window.renderOutliner;
+      const wrappedRender_sh = function(ctx, focusId) {
+        const res = _prevRender_sh.apply(this, arguments);
+        const wrap = getWrapEl(ctx);
+        if (wrap) {
+          bindHostEvents(ctx);
+          prepareSingleHostDom(wrap, ctx);
+          if (focusId && isEditableCtx(ctx)) {
+            const target = wrap.querySelector('.wf-ed-text[data-id="' + focusId + '"]');
+            if (target) {
+              if (document.activeElement !== wrap) {
+                try { wrap.focus({ preventScroll: true }); } catch (e) { wrap.focus(); }
+              }
+              _lastLineId[ctx] = focusId;
+              placeCaretAtEnd(target);
+            }
+          }
+        }
+        return res;
+      };
+      try { renderOutliner = wrappedRender_sh; } catch (e) {}
+      window.renderOutliner = wrappedRender_sh;
+
+      // 序列化保存前同步全部行内容到树结构，防止漏存
+      if (typeof window.serializeEditorContent === 'function') {
+        const _origSer_sh = window.serializeEditorContent;
+        const wrappedSer_sh = function(ctx) {
+          if (typeof editorMode !== 'undefined' && editorMode[ctx] && editorMode[ctx] !== 'article') {
+            syncAllDomToTree(ctx);
+          }
+          return _origSer_sh.apply(this, arguments);
+        };
+        try { serializeEditorContent = wrappedSer_sh; } catch (e) {}
+        window.serializeEditorContent = wrappedSer_sh;
+      }
+
+      bindHostEvents('note');
+      bindHostEvents('card');
+    })();
   </script>
 </body>
 </html>
