@@ -8106,7 +8106,7 @@
         }
       });
     })();
-    /* ========== 手机版：单编辑框大纲引擎（Enter / Backspace / ⇤ / ⇥ 永不跨框失焦，彻底不收键盘） ========== */
+    /* ========== 手机版：单编辑框大纲引擎（兼容安卓中文输入法 229 / 非可取消事件版） ========== */
     (function setupMobileSingleHostOutliner() {
       if (typeof window.renderOutliner !== 'function') return;
 
@@ -8116,7 +8116,6 @@
       st.id = 'wfSingleHostStyleM';
       st.textContent =
         '#mnOutliner, #mcOutliner { outline:none !important; }' +
-        '#mnOutliner[contenteditable="true"], #mcOutliner[contenteditable="true"] { -webkit-user-modify:read-write; }' +
         '#mnOutliner .wf-ed-row > :not(.wf-ed-text), #mcOutliner .wf-ed-row > :not(.wf-ed-text) { user-select:none; -webkit-user-select:none; }' +
         '#mnOutliner .wf-ed-text, #mcOutliner .wf-ed-text { min-height:1.45em; min-width:28px; word-break:break-word; }' +
         '#mnOutliner .wf-todo-cb-wrap, #mcOutliner .wf-todo-cb-wrap { display:inline-flex; align-items:center; flex:0 0 auto; }';
@@ -8125,7 +8124,8 @@
       const _lastLineId = { note: '', card: '' };
       const _composing = { note: false, card: false };
       const _handled = { enterTs: 0, bsTs: 0 };
-      let _pendingSplit = null;
+      let _pendingEnter = null;
+      let _pendingBs = null;
 
       function getWrapEl(ctx) {
         return document.getElementById(ctx === 'note' ? 'mnOutliner' : 'mcOutliner');
@@ -8141,11 +8141,6 @@
           : ('wf_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6));
       }
 
-      function escStr(s) {
-        if (typeof esc === 'function') return esc(s);
-        return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-      }
-
       function cleanLineHtml(raw) {
         const h = String(raw || '').replace(/<br\s+data-wf-empty="1"\s*\/?>/gi, '');
         if (h === '<br>' || h === '<br/>' || h === '<br />') return '';
@@ -8154,8 +8149,16 @@
 
       function isLineEmpty(el) {
         if (!el) return true;
-        const txt = (el.textContent || '').replace(/[\u00a0\u200b]/g, '').trim();
+        const txt = (el.textContent || '').replace(/[\u00a0\u200b\r\n]/g, '').trim();
         return txt === '' && !el.querySelector('img');
+      }
+
+      function getNodeEl(lineEl) {
+        if (!lineEl) return null;
+        const n = lineEl.closest('.wf-ed-node');
+        if (n) return n;
+        const r = lineEl.closest('.wf-ed-row');
+        return r ? r.parentElement : null;
       }
 
       function findNodePath(list, targetId, parentNode, parentList, parentIndex) {
@@ -8188,6 +8191,22 @@
               if (txt.dataset.id) _lastLineId[ctx] = txt.dataset.id;
               return txt;
             }
+            const row = el.closest('.wf-ed-row');
+            if (row && wrap.contains(row)) {
+              const rowTxt = row.querySelector(':scope > .wf-ed-text');
+              if (rowTxt) {
+                if (rowTxt.dataset.id) _lastLineId[ctx] = rowTxt.dataset.id;
+                return rowTxt;
+              }
+            }
+            const nodeBox = el.closest('.wf-ed-node');
+            if (nodeBox && wrap.contains(nodeBox)) {
+              const boxTxt = nodeBox.querySelector(':scope > .wf-ed-row > .wf-ed-text');
+              if (boxTxt) {
+                if (boxTxt.dataset.id) _lastLineId[ctx] = boxTxt.dataset.id;
+                return boxTxt;
+              }
+            }
           }
         }
         if (_lastLineId[ctx]) {
@@ -8213,10 +8232,16 @@
       }
 
       function isCaretAtStart(lineEl) {
+        if (!lineEl) return false;
         try {
           const sel = window.getSelection();
           if (!sel || !sel.rangeCount || !sel.isCollapsed) return false;
           const r = sel.getRangeAt(0);
+          if (!lineEl.contains(r.startContainer)) {
+            const row = lineEl.closest('.wf-ed-row');
+            if (!row || !row.contains(r.startContainer)) return false;
+          }
+          if (isLineEmpty(lineEl)) return true;
           if (!lineEl.contains(r.startContainer)) return false;
           const pre = document.createRange();
           pre.setStart(lineEl, 0);
@@ -8344,7 +8369,7 @@
       function refreshParentDecoration(wrap, parentNode) {
         if (!parentNode || !parentNode.id) return;
         const txtEl = wrap.querySelector('.wf-ed-text[data-id="' + parentNode.id + '"]');
-        const nodeEl = txtEl ? txtEl.closest('.wf-ed-node') : null;
+        const nodeEl = getNodeEl(txtEl);
         if (!nodeEl) return;
         const hasKids = !!(parentNode.children && parentNode.children.length > 0);
         const row = nodeEl.querySelector(':scope > .wf-ed-row');
@@ -8418,7 +8443,6 @@
         return nodeEl;
       }
 
-      // 将渲染后的大纲转为「单一 contenteditable 宿主」，彻底杜绝跨框失焦
       function prepareSingleHostDom(wrap, ctx) {
         if (!wrap) return;
         const editable = isEditableCtx(ctx);
@@ -8429,7 +8453,7 @@
           el.removeAttribute('oninput');
           el.removeAttribute('onkeydown');
           if (editable && isLineEmpty(el)) {
-            el.innerHTML = '<br data-wf-empty="1">';
+            if (el.innerHTML !== '<br data-wf-empty="1">') el.innerHTML = '<br data-wf-empty="1">';
           }
         });
 
@@ -8471,9 +8495,9 @@
         const moved = f.list.splice(f.index, 1)[0];
         prevSib.children.push(moved);
 
-        const nodeEl = lineEl.closest('.wf-ed-node');
+        const nodeEl = getNodeEl(lineEl);
         const prevTxt = wrap.querySelector('.wf-ed-text[data-id="' + prevSib.id + '"]');
-        const prevNodeEl = prevTxt ? prevTxt.closest('.wf-ed-node') : null;
+        const prevNodeEl = getNodeEl(prevTxt);
         if (!nodeEl || !prevNodeEl) return false;
 
         let kidsWrap = prevNodeEl.querySelector(':scope > .wf-ed-children');
@@ -8514,9 +8538,9 @@
         const moved = f.list.splice(f.index, 1)[0];
         f.parentList.splice(f.parentIndex + 1, 0, moved);
 
-        const nodeEl = lineEl.closest('.wf-ed-node');
+        const nodeEl = getNodeEl(lineEl);
         const parentTxt = wrap.querySelector('.wf-ed-text[data-id="' + f.parentNode.id + '"]');
-        const parentNodeEl = parentTxt ? parentTxt.closest('.wf-ed-node') : null;
+        const parentNodeEl = getNodeEl(parentTxt);
         if (!nodeEl || !parentNodeEl) return false;
 
         parentNodeEl.after(nodeEl);
@@ -8528,6 +8552,34 @@
         else placeCaretAtEnd(lineEl);
         notifyChanged(ctx);
         return true;
+      }
+
+      function insertNewLineAfter(ctx, wrap, lineEl, f, tailHtml) {
+        f.node.html = cleanLineHtml(lineEl.innerHTML);
+        if (isLineEmpty(lineEl)) lineEl.innerHTML = '<br data-wf-empty="1">';
+
+        const newNode = { id: makeId(), html: tailHtml || '', collapsed: false, children: [] };
+        f.list.splice(f.index + 1, 0, newNode);
+
+        const nodeEl = getNodeEl(lineEl);
+        let depth = 0;
+        let p = nodeEl ? nodeEl.parentElement : null;
+        while (p && p !== wrap) {
+          if (p.classList && p.classList.contains('wf-ed-children')) depth++;
+          p = p.parentElement;
+        }
+
+        const newNodeEl = createSingleNodeEl(ctx, newNode, depth, f.index + 1);
+        if (nodeEl) nodeEl.after(newNodeEl);
+        else wrap.appendChild(newNodeEl);
+
+        refreshAcademicLabels(wrap, ctx);
+
+        const newTxt = newNodeEl.querySelector(':scope > .wf-ed-row > .wf-ed-text');
+        _lastLineId[ctx] = newNode.id;
+        placeCaretAtStart(newTxt);
+        ensureVisibleAboveDock(newTxt);
+        notifyChanged(ctx);
       }
 
       function handleEnterSurgical(ctx, lineEl) {
@@ -8559,36 +8611,90 @@
             tailHtml = cleanLineHtml(tmp.innerHTML);
           }
         }
+        insertNewLineAfter(ctx, wrap, lineEl, f, tailHtml);
+      }
 
-        f.node.html = cleanLineHtml(lineEl.innerHTML);
-        if (isLineEmpty(lineEl)) lineEl.innerHTML = '<br data-wf-empty="1">';
+      // 处理安卓中文输入法「不可取消的回车」：先清掉浏览器塞进来的假换行/克隆块，再补出真正的新行
+      function finalizePendingEnter() {
+        const p = _pendingEnter;
+        if (!p) return;
+        _pendingEnter = null;
 
-        const newNode = { id: makeId(), html: tailHtml, collapsed: false, children: [] };
-        f.list.splice(f.index + 1, 0, newNode);
+        const wrap = getWrapEl(p.ctx);
+        if (!wrap || !p.lineEl || !p.lineEl.isConnected || typeof getWfTree !== 'function') return;
+        const f = findNodePath(getWfTree(p.ctx), p.id, null, null, -1);
+        if (!f) return;
 
-        let depth = 0;
-        let p = lineEl.closest('.wf-ed-node')?.parentElement;
-        while (p && p !== wrap) {
-          if (p.classList && p.classList.contains('wf-ed-children')) depth++;
-          p = p.parentElement;
+        let tailParts = [];
+
+        // 1. 清理同一行内被浏览器水平克隆出的多余 .wf-ed-text
+        if (p.rowEl && p.rowEl.isConnected) {
+          Array.from(p.rowEl.querySelectorAll(':scope > .wf-ed-text')).forEach(function(el) {
+            if (el !== p.lineEl) {
+              const h = cleanLineHtml(el.innerHTML);
+              if (h) tailParts.push(h);
+              el.remove();
+            }
+          });
         }
 
-        const nodeEl = lineEl.closest('.wf-ed-node');
-        const newNodeEl = createSingleNodeEl(ctx, newNode, depth, f.index + 1);
-        nodeEl.after(newNodeEl);
+        // 2. 清理被浏览器克隆出的同 data-id 多余节点或行
+        Array.from(wrap.querySelectorAll('.wf-ed-text[data-id="' + p.id + '"]')).forEach(function(el) {
+          if (el !== p.lineEl) {
+            const h = cleanLineHtml(el.innerHTML);
+            if (h) tailParts.push(h);
+            const dupNode = getNodeEl(el);
+            if (dupNode && dupNode !== p.nodeEl) dupNode.remove();
+            else el.remove();
+          }
+        });
 
-        refreshAcademicLabels(wrap, ctx);
+        // 3. 清理行内被浏览器插入的 <br> / <div> / <p>
+        const innerBreaks = Array.from(p.lineEl.querySelectorAll('br:not([data-wf-empty="1"]), div, p'));
+        if (innerBreaks.length > 0) {
+          const first = innerBreaks[0];
+          const isBlock = (first.tagName === 'DIV' || first.tagName === 'P');
+          const tailRange = document.createRange();
+          if (isBlock) tailRange.setStartBefore(first);
+          else tailRange.setStartAfter(first);
+          tailRange.setEnd(p.lineEl, p.lineEl.childNodes.length);
+          const frag = tailRange.extractContents();
+          if (!isBlock && first.parentNode) first.remove();
+          const tmp = document.createElement('div');
+          tmp.appendChild(frag);
+          tmp.querySelectorAll('div, p').forEach(function(blk) {
+            const inner = document.createDocumentFragment();
+            while (blk.firstChild) inner.appendChild(blk.firstChild);
+            blk.parentNode.replaceChild(inner, blk);
+          });
+          const h = cleanLineHtml(tmp.innerHTML);
+          if (h) tailParts.push(h);
+        } else {
+          // 4. 清理行内被插入的纯文本 '\n'
+          const walker = document.createTreeWalker(p.lineEl, NodeFilter.SHOW_TEXT, null);
+          let tn;
+          while ((tn = walker.nextNode())) {
+            const nlIdx = (tn.nodeValue || '').indexOf('\n');
+            if (nlIdx >= 0) {
+              const after = tn.nodeValue.slice(nlIdx + 1);
+              tn.nodeValue = tn.nodeValue.slice(0, nlIdx);
+              if (after) tailParts.push(after.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'));
+              break;
+            }
+          }
+        }
 
-        const newTxt = newNodeEl.querySelector(':scope > .wf-ed-row > .wf-ed-text');
-        _lastLineId[ctx] = newNode.id;
-        placeCaretAtStart(newTxt);
-        ensureVisibleAboveDock(newTxt);
-        notifyChanged(ctx);
+        const tailHtml = cleanLineHtml(tailParts.join(''));
+        if (isLineEmpty(p.lineEl) && !tailHtml && f.parentNode && (!f.node.children || !f.node.children.length)) {
+          outdentSurgical(p.ctx, p.id);
+          return;
+        }
+        insertNewLineAfter(p.ctx, wrap, p.lineEl, f, tailHtml);
       }
 
       function handleBackspaceAtStartSurgical(ctx, lineEl) {
         const wrap = getWrapEl(ctx);
-        if (!wrap || !lineEl || typeof getWfTree !== 'function') return;
+        if (!wrap || !lineEl || !lineEl.isConnected || typeof getWfTree !== 'function') return;
         const id = lineEl.dataset.id;
         const tree = getWfTree(ctx);
         const f = findNodePath(tree, id, null, null, -1);
@@ -8600,7 +8706,7 @@
         const vIdx = visibleTexts.indexOf(lineEl);
         const hasKids = !!(f.node.children && f.node.children.length > 0);
 
-        // 1. 当前为空行且无子节点：先将光标移至上一行，再删当前行（不丢失键盘）
+        // 1. 当前为空行且无子节点：先将光标移回上一行末尾，再删掉当前行
         if (isLineEmpty(lineEl) && !hasKids) {
           if (tree.length === 1 && (!tree[0].children || !tree[0].children.length)) return;
           const prevTxt = vIdx > 0 ? visibleTexts[vIdx - 1] : (visibleTexts[1] || null);
@@ -8608,7 +8714,7 @@
             _lastLineId[ctx] = prevTxt.dataset.id || '';
             placeCaretAtEnd(prevTxt);
           }
-          const nodeEl = lineEl.closest('.wf-ed-node');
+          const nodeEl = getNodeEl(lineEl);
           f.list.splice(f.index, 1);
           if (nodeEl) nodeEl.remove();
           if (f.parentNode) refreshParentDecoration(wrap, f.parentNode);
@@ -8617,7 +8723,7 @@
           return;
         }
 
-        // 2. 当前行有文字但光标在最开头且无子节点：合并到上一行末尾
+        // 2. 当前行有文字、光标在最开头且无子节点：合并到上一行末尾
         if (!hasKids && vIdx > 0) {
           const prevTxt = visibleTexts[vIdx - 1];
           const prevId = prevTxt.dataset.id;
@@ -8633,7 +8739,7 @@
           while (lineEl.firstChild) prevTxt.appendChild(lineEl.firstChild);
           prevF.node.html = cleanLineHtml(prevTxt.innerHTML);
 
-          const nodeEl = lineEl.closest('.wf-ed-node');
+          const nodeEl = getNodeEl(lineEl);
           f.list.splice(f.index, 1);
           if (nodeEl) nodeEl.remove();
           if (f.parentNode) refreshParentDecoration(wrap, f.parentNode);
@@ -8642,14 +8748,37 @@
           _lastLineId[ctx] = prevId;
           setCaretByTextOffset(prevTxt, prevLen);
           notifyChanged(ctx);
+          return;
+        }
+
+        // 3. 若当前行带有子项且已缩进，行首按退格改为往外退回一级
+        if (hasKids && f.parentNode) {
+          outdentSurgical(ctx, id);
         }
       }
 
-      // 绑定单个大纲宿主的事件委托（涵盖物理键盘 + 安卓各类中文输入法）
+      // 处理安卓中文输入法「不可取消的退格」
+      function finalizePendingBs() {
+        const p = _pendingBs;
+        if (!p) return;
+        _pendingBs = null;
+        if (!p.lineEl || !p.lineEl.isConnected) return;
+        const nowText = (p.lineEl.textContent || '').replace(/[\u00a0\u200b]/g, '');
+        if (nowText === p.textBefore) {
+          handleBackspaceAtStartSurgical(p.ctx, p.lineEl);
+        }
+      }
+
       function bindHostEvents(ctx) {
         const wrap = getWrapEl(ctx);
         if (!wrap || wrap.dataset.wfSingleHostBound === '1') return;
         wrap.dataset.wfSingleHostBound = '1';
+
+        wrap.addEventListener('touchstart', function() {
+          if (isEditableCtx(ctx) && wrap.getAttribute('contenteditable') !== 'true') {
+            prepareSingleHostDom(wrap, ctx);
+          }
+        }, { passive: true });
 
         wrap.addEventListener('compositionstart', function() { _composing[ctx] = true; });
         wrap.addEventListener('compositionend', function() {
@@ -8671,6 +8800,7 @@
           if (e.key === 'Enter' && !e.shiftKey) {
             e.preventDefault();
             e.stopPropagation();
+            _pendingEnter = null;
             _handled.enterTs = Date.now();
             handleEnterSurgical(ctx, lineEl);
           } else if (e.key === 'Tab') {
@@ -8678,90 +8808,77 @@
             e.stopPropagation();
             if (e.shiftKey) outdentSurgical(ctx, lineEl.dataset.id);
             else indentSurgical(ctx, lineEl.dataset.id);
-          } else if (e.key === 'Backspace' && isCaretAtStart(lineEl)) {
+          } else if (e.key === 'Backspace' && !_composing[ctx] && isCaretAtStart(lineEl)) {
             e.preventDefault();
             e.stopPropagation();
+            _pendingBs = null;
             _handled.bsTs = Date.now();
             handleBackspaceAtStartSurgical(ctx, lineEl);
           }
         });
 
-        // 捕获安卓中文输入法跳过 keydown（发 keyCode 229）的换行与退格事件
+        // 完整兜底安卓中文输入法（同时支持 cancelable=true 和 cancelable=false）
         wrap.addEventListener('beforeinput', function(e) {
           if (!isEditableCtx(ctx)) return;
           const lineEl = getCurrentLineEl(wrap, ctx);
           if (!lineEl) return;
 
-          if (e.inputType === 'insertParagraph' || e.inputType === 'insertLineBreak') {
-            if (Date.now() - _handled.enterTs < 90) {
+          const isEnterInput =
+            e.inputType === 'insertParagraph' ||
+            e.inputType === 'insertLineBreak' ||
+            (e.inputType === 'insertText' && typeof e.data === 'string' && e.data.indexOf('\n') >= 0);
+
+          if (isEnterInput) {
+            if (Date.now() - _handled.enterTs < 120) {
               if (e.cancelable) e.preventDefault();
               return;
             }
+            _handled.enterTs = Date.now();
             if (e.cancelable) {
               e.preventDefault();
-              _handled.enterTs = Date.now();
               handleEnterSurgical(ctx, lineEl);
             } else {
-              _pendingSplit = { ctx: ctx, id: lineEl.dataset.id };
+              _pendingEnter = {
+                ctx: ctx,
+                id: lineEl.dataset.id,
+                lineEl: lineEl,
+                rowEl: lineEl.closest('.wf-ed-row'),
+                nodeEl: getNodeEl(lineEl)
+              };
+              setTimeout(finalizePendingEnter, 0);
             }
-          } else if (e.inputType === 'deleteContentBackward' && isCaretAtStart(lineEl)) {
-            if (Date.now() - _handled.bsTs < 90) {
+            return;
+          }
+
+          if (e.inputType === 'deleteContentBackward' && !_composing[ctx] && !e.isComposing && isCaretAtStart(lineEl)) {
+            if (Date.now() - _handled.bsTs < 120) {
               if (e.cancelable) e.preventDefault();
               return;
             }
+            _handled.bsTs = Date.now();
             if (e.cancelable) {
               e.preventDefault();
-              _handled.bsTs = Date.now();
               handleBackspaceAtStartSurgical(ctx, lineEl);
+            } else {
+              _pendingBs = {
+                ctx: ctx,
+                id: lineEl.dataset.id,
+                lineEl: lineEl,
+                textBefore: (lineEl.textContent || '').replace(/[\u00a0\u200b]/g, '')
+              };
+              setTimeout(finalizePendingBs, 0);
             }
           }
         });
 
         wrap.addEventListener('input', function() {
           if (!isEditableCtx(ctx)) return;
+          if (_pendingEnter && _pendingEnter.ctx === ctx) {
+            finalizePendingEnter();
+            return;
+          }
           const lineEl = getCurrentLineEl(wrap, ctx);
           if (!lineEl) return;
-
-          // 兜底：若个别安卓输入法强行往行内插入了换行符，原地拆成新行
-          if (_pendingSplit && _pendingSplit.ctx === ctx && _pendingSplit.id === lineEl.dataset.id) {
-            _pendingSplit = null;
-            const brs = Array.from(lineEl.querySelectorAll('br:not([data-wf-empty="1"]), div, p'));
-            if (brs.length) {
-              const first = brs[0];
-              const tailRange = document.createRange();
-              tailRange.setStartAfter(first);
-              tailRange.setEnd(lineEl, lineEl.childNodes.length);
-              const frag = tailRange.extractContents();
-              first.remove();
-              const tmp = document.createElement('div');
-              tmp.appendChild(frag);
-              const tailHtml = cleanLineHtml(tmp.innerHTML);
-
-              const tree = getWfTree(ctx);
-              const f = findNodePath(tree, lineEl.dataset.id, null, null, -1);
-              if (f) {
-                f.node.html = cleanLineHtml(lineEl.innerHTML);
-                if (isLineEmpty(lineEl)) lineEl.innerHTML = '<br data-wf-empty="1">';
-                const newNode = { id: makeId(), html: tailHtml, collapsed: false, children: [] };
-                f.list.splice(f.index + 1, 0, newNode);
-                let depth = 0;
-                let p = lineEl.closest('.wf-ed-node')?.parentElement;
-                while (p && p !== wrap) {
-                  if (p.classList && p.classList.contains('wf-ed-children')) depth++;
-                  p = p.parentElement;
-                }
-                const newNodeEl = createSingleNodeEl(ctx, newNode, depth, f.index + 1);
-                lineEl.closest('.wf-ed-node').after(newNodeEl);
-                refreshAcademicLabels(wrap, ctx);
-                const newTxt = newNodeEl.querySelector(':scope > .wf-ed-row > .wf-ed-text');
-                _lastLineId[ctx] = newNode.id;
-                placeCaretAtStart(newTxt);
-                ensureVisibleAboveDock(newTxt);
-                notifyChanged(ctx);
-                return;
-              }
-            }
-          }
 
           if (!_composing[ctx] && isLineEmpty(lineEl)) {
             if (lineEl.innerHTML !== '<br data-wf-empty="1">') {
@@ -8777,7 +8894,6 @@
         });
       }
 
-      // 接管工具栏 ⇤ / ⇥ 按钮，走单编辑框移动（不重建列表、不收键盘）
       document.addEventListener('click', function(e) {
         const btn = e.target && e.target.closest ? e.target.closest('.wf-m-indent-group button') : null;
         if (!btn) return;
@@ -8798,7 +8914,6 @@
         }
       }, true);
 
-      // 追踪光标当前所在行（供 ⇤ / ⇥ 按钮准确识别）
       document.addEventListener('selectionchange', function() {
         ['note', 'card'].forEach(function(ctx) {
           const wrap = getWrapEl(ctx);
@@ -8808,7 +8923,6 @@
         });
       });
 
-      // 包装 renderOutliner：每次整体渲染（打开/切模式/勾选）后自动转为单宿主模式
       const _prevRender_sh = window.renderOutliner;
       const wrappedRender_sh = function(ctx, focusId) {
         const res = _prevRender_sh.apply(this, arguments);
@@ -8832,7 +8946,26 @@
       try { renderOutliner = wrappedRender_sh; } catch (e) {}
       window.renderOutliner = wrappedRender_sh;
 
-      // 序列化保存前同步全部行内容到树结构，防止漏存
+      // 切换阅读/编辑模式时，确保单编辑框状态立刻同步
+      ['setNoteEditMode', 'setCardEditMode', 'openNoteOverlay', 'openCardOverlay'].forEach(function(fnName) {
+        if (typeof window[fnName] === 'function') {
+          const _orig = window[fnName];
+          const wrapped = function() {
+            const r = _orig.apply(this, arguments);
+            const ctx = fnName.indexOf('Note') >= 0 ? 'note' : 'card';
+            setTimeout(function() {
+              const w = getWrapEl(ctx);
+              if (w) {
+                bindHostEvents(ctx);
+                prepareSingleHostDom(w, ctx);
+              }
+            }, 30);
+            return r;
+          };
+          try { window[fnName] = wrapped; } catch (e) {}
+        }
+      });
+
       if (typeof window.serializeEditorContent === 'function') {
         const _origSer_sh = window.serializeEditorContent;
         const wrappedSer_sh = function(ctx) {
