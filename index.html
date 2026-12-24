@@ -1341,9 +1341,15 @@
         bar.innerHTML = '';
       }
 
-      const list = state.activeCardNoteTag
+      const rawFiltered = state.activeCardNoteTag
         ? allCardNotes.filter(function(n) { return (parseCardNoteTag(n.tag)?.subTag || '').trim() === state.activeCardNoteTag; })
         : allCardNotes;
+      const cloudOrder = (typeof getSysJsonNote === 'function' && typeof SHELF_ORDER_TAG !== 'undefined')
+        ? getSysJsonNote(SHELF_ORDER_TAG, {})
+        : {};
+      const list = (typeof applyCloudOrder === 'function')
+        ? applyCloudOrder(cloudOrder['cnote_' + String(cardId)], rawFiltered, function(n) { return n.id; })
+        : rawFiltered;
 
       box.innerHTML = list.length ? list.map(function(n) {
         const subTag = (parseCardNoteTag(n.tag)?.subTag || '').trim();
