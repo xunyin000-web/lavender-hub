@@ -9451,9 +9451,10 @@
         }
         .mpm-head h3 { margin: 0; font-size: 15px; color: #343b70; font-weight: 700; }
         .mpm-body {
-          padding: 12px 15px 14px; display: flex; flex-direction: column; gap: 11px; font-size: 13px;
-          flex: 1; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch;
+          padding: 12px 15px calc(28px + env(safe-area-inset-bottom, 0px)); display: flex; flex-direction: column; gap: 11px; font-size: 13px;
+          flex: 1 1 auto; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; touch-action: pan-y;
         }
+        .mpm-body > * { flex-shrink: 0 !important; }
         .mpm-title-inp {
           width: 100%; box-sizing: border-box; padding: 10px 12px; font-size: 15px; font-weight: 700;
           color: #23284b; border: 1.5px solid #dde1f5; border-radius: 11px; background: #fcfcff; outline: none;
@@ -10109,7 +10110,8 @@
             '<div class="mpm-head">' +
               '<h3 id="mpmModalTitle">✦ 新建计划</h3>' +
               '<div style="display:flex;gap:6px;align-items:center;">' +
-                '<button type="button" class="btn-primary" style="padding:4px 11px;font-size:12px;" onclick="window.__mpvApi.saveCurrent()">💾 保存</button>' +
+                '<button type="button" id="mpmDelBtn" class="btn-danger" style="display:none;padding:4px 9px;font-size:12px;" onclick="window.__mpvApi.removeCurrent()">🗑</button>' +
+                '<button type="button" id="mpmSaveBtn" class="btn-primary" style="padding:4px 11px;font-size:12px;" onclick="window.__mpvApi.saveCurrent()">💾 保存</button>' +
                 '<button type="button" class="btn-ghost" style="padding:3px 9px;" onclick="window.__mpvApi.closeModal()">✕</button>' +
               '</div>' +
             '</div>' +
@@ -10208,15 +10210,7 @@
                   '<textarea id="mpmMemo" class="mpm-inp" rows="2" placeholder="补充细节、页码..." oninput="window.__mpvApi.refreshSummaries()"></textarea>' +
                 '</div>' +
               '</div>' +
-
               '<div id="mpmStatusRow" class="mpm-status-strip"></div>' +
-            '</div>' +
-            '<div class="mpm-foot">' +
-              '<button type="button" id="mpmDelBtn" class="btn-danger" style="display:none;padding:7px 12px;" onclick="window.__mpvApi.removeCurrent()">🗑 删除</button>' +
-              '<div style="display:flex;gap:8px;margin-left:auto;">' +
-                '<button type="button" class="btn-ghost" style="padding:7px 14px;" onclick="window.__mpvApi.closeModal()">取消</button>' +
-                '<button type="button" id="mpmSaveBtn" class="btn-primary" style="padding:7px 16px;" onclick="window.__mpvApi.saveCurrent()">💾 保存</button>' +
-              '</div>' +
             '</div>' +
           '</div>';
         div.onclick = function() { closePlanModal(); };
