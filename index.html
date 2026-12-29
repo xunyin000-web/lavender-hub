@@ -9224,6 +9224,1678 @@
       bindHostEvents('note');
       bindHostEvents('card');
     })();
+    /* ========== 手机版：计划系统（一日双轨「日程 ┆ 计划」+ 底部清爽弹窗 + 卡片/笔记联动 + 方案A） ========== */
+    (function setupMobilePlanSystem() {
+      const PLAN_CACHE_KEY = 'lavender_plans_cache_v1';
+      const PRESET_CONTEXTS = [
+        { key: '碎片时间', label: '碎片', icon: '🧩' },
+        { key: '深度专注', label: '专注', icon: '🎯' },
+        { key: '边做边听', label: '边做边听', icon: '🎧' },
+        { key: '低耗能', label: '低耗能', icon: '🌿' },
+        { key: '外出通勤', label: '通勤', icon: '🚶' }
+      ];
+      const PLAN_SWATCHES = ['#f3ecfc', '#ebeefc', '#eaf5f0', '#fdf0f6', '#fef8e6', '#e8f4fd'];
+      const HOUR_PX = 42;
+
+      if (!window.state) window.state = {};
+      if (!Array.isArray(state.plans)) {
+        try { state.plans = JSON.parse(localStorage.getItem(PLAN_CACHE_KEY) || '[]'); } catch (e) { state.plans = []; }
+      }
+
+      const pvState = {
+        active: false,
+        dateStr: (state.selectedDateKey && /^\d{4}-\d{2}-\d{2}$/.test(state.selectedDateKey)) ? state.selectedDateKey : getLocalTodayStr(),
+        ctxFilter: '',
+        alertExpanded: false,
+        editingColor: '#f3ecfc',
+        editingContexts: [],
+        timeMode: 'timed',
+        upcomingCal: null,
+        upcomingLoading: false,
+        toastTimer: null
+      };
+
+      /* ---------- 样式注入 ---------- */
+      const oldStyle = document.getElementById('planSystemStyleM');
+      if (oldStyle) oldStyle.remove();
+      const st = document.createElement('style');
+      st.id = 'planSystemStyleM';
+      st.textContent = `
+        #mPlanModeBtn {
+          padding: 3px 8px; font-size: 11.5px; white-space: nowrap; font-weight: 600;
+        }
+        #mPlanModeBtn.is-active {
+          background: linear-gradient(135deg, var(--primary, #6d79d3), #8d7ad6);
+          color: #fff; border-color: transparent; font-weight: 700;
+        }
+        #mPlanViewWrap {
+          display: none; flex-direction: column; max-height: 490px;
+          border: 1px solid var(--border, #e2e5f5); border-radius: 10px; background: #fff; overflow: hidden;
+        }
+        #mPlanViewWrap.show { display: flex; }
+        .mpv-topbar {
+          display: flex; align-items: center; justify-content: space-between; gap: 6px;
+          padding: 7px 8px; background: #f8f7fd; border-bottom: 1px solid var(--border, #e2e5f5); flex-shrink: 0;
+        }
+        .mpv-date-nav { display: flex; align-items: center; gap: 4px; min-width: 0; }
+        .mpv-date-nav button {
+          background: #eff1fb; border: 1px solid #dce0f5; border-radius: 7px;
+          padding: 3px 8px; font-size: 12px; color: #3c4480; cursor: pointer; font-weight: 700; white-space: nowrap;
+        }
+        .mpv-date-lbl {
+          font-size: 12.5px; font-weight: 700; color: #3c4480; padding: 3px 6px;
+          border-radius: 7px; position: relative; white-space: nowrap;
+        }
+        .mpv-date-lbl input[type="date"] {
+          position: absolute; inset: 0; opacity: 0; width: 100%; height: 100%;
+        }
+        .mpv-alert-bar {
+          background: #fff9f2; border-bottom: 1px solid #f5dfc4; flex-shrink: 0; font-size: 12px;
+        }
+        .mpv-alert-bar.has-missed { background: #fff4f6; border-bottom-color: #f6ced6; }
+        .mpv-alert-head {
+          display: flex; align-items: center; justify-content: space-between; gap: 6px;
+          padding: 6px 10px; font-weight: 700; color: #8c4b1e; user-select: none;
+        }
+        .mpv-alert-bar.has-missed .mpv-alert-head { color: #b5344b; }
+        .mpv-alert-list {
+          display: none; flex-direction: column; gap: 5px; padding: 0 8px 8px;
+          max-height: 170px; overflow-y: auto; -webkit-overflow-scrolling: touch;
+        }
+        .mpv-alert-list.open { display: flex; }
+        .mpv-alert-item {
+          display: flex; align-items: center; justify-content: space-between; gap: 6px;
+          padding: 6px 8px; border-radius: 8px; background: #fff; border: 1px solid #ece3da;
+        }
+        .mpv-alert-item.is-missed { border-left: 3px solid #dc4c64; }
+        .mpv-alert-item.is-pending { border-left: 3px solid #d98a2b; }
+        .mpv-alert-info { min-width: 0; flex: 1; }
+        .mpv-alert-title { font-weight: 700; color: #2b3054; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .mpv-alert-sub { font-size: 10.5px; color: #6e7496; margin-top: 1px; }
+        .mpv-alert-acts { display: flex; gap: 4px; flex-shrink: 0; }
+        .mpv-mini-btn {
+          border: 1px solid #d8dcf2; background: #f8f9ff; color: #3c4480; border-radius: 6px;
+          padding: 3px 7px; font-size: 11px; font-weight: 600; white-space: nowrap;
+        }
+        .mpv-mini-btn.ok { background: #eaf7f0; border-color: #b7e2cb; color: #226b47; }
+        .mpv-mini-btn.giveup { background: #fdf1f3; border-color: #f3c8d0; color: #b5344b; }
+        .mpv-ctx-bar {
+          display: flex; align-items: center; gap: 5px; padding: 5px 8px;
+          border-bottom: 1px solid #eef0fa; background: #fcfbff; overflow-x: auto; flex-shrink: 0;
+          -webkit-overflow-scrolling: touch;
+        }
+        .mpv-ctx-pill {
+          border: 1px solid #dce0f4; background: #fff; color: #525b88; border-radius: 99px;
+          padding: 2px 9px; font-size: 11px; white-space: nowrap; font-weight: 600;
+        }
+        .mpv-ctx-pill.active { background: #5f6cc9; color: #fff; border-color: #5f6cc9; }
+        .mpv-scroll {
+          flex: 1; overflow-y: auto; overflow-x: hidden; position: relative; background: #fff;
+          -webkit-overflow-scrolling: touch;
+        }
+        .mpv-sticky-head { position: sticky; top: 0; z-index: 12; background: #fff; box-shadow: 0 2px 5px rgba(66,78,163,0.06); }
+        .mpv-col-head {
+          display: grid; grid-template-columns: 40px 1fr 1.15fr; border-bottom: 1px solid var(--border, #e2e5f5);
+          background: #f8f7fd; font-size: 11.5px; font-weight: 700; color: #3c4480;
+        }
+        .mpv-col-head > div { padding: 5px 4px; text-align: center; }
+        .mpv-col-head .mpv-h-plan { border-left: 1.5px dashed #b9c0e6; color: #5d50b8; background: #f6f3fe; }
+        .mpv-allday {
+          display: grid; grid-template-columns: 40px 1fr 1.15fr; border-bottom: 1px solid var(--border, #e2e5f5);
+          background: #fcfbff; min-height: 34px;
+        }
+        .mpv-allday-lbl {
+          font-size: 9.5px; color: #7b81a4; display: flex; align-items: center; justify-content: center;
+          text-align: center; border-right: 1px solid var(--border, #e2e5f5); padding: 2px; line-height: 1.2;
+        }
+        .mpv-allday-cal { padding: 4px; display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+        .mpv-allday-plan {
+          border-left: 1.5px dashed #b9c0e6; padding: 4px 5px; display: flex; flex-direction: column; gap: 5px;
+          min-width: 0; background: rgba(247,244,254,0.35);
+        }
+        .mpv-allday-hint { font-size: 11px; color: #adb3ce; padding: 4px 2px; }
+        .mpv-body {
+          display: grid; grid-template-columns: 40px 1fr 1.15fr; position: relative;
+          height: ${HOUR_PX * 24}px;
+        }
+        .mpv-axis { border-right: 1px solid var(--border, #e2e5f5); background: #faf9fe; position: relative; }
+        .mpv-hour-lbl {
+          position: absolute; width: 100%; text-align: center; font-size: 9.5px;
+          color: #8288a8; transform: translateY(-6px);
+        }
+        .mpv-lane-cal, .mpv-lane-plan {
+          position: relative;
+          background-image: linear-gradient(to bottom, #f0f1fa 1px, transparent 1px);
+          background-size: 100% ${HOUR_PX}px;
+        }
+        .mpv-lane-plan {
+          border-left: 1.5px dashed #b9c0e6;
+          background-color: rgba(248, 245, 255, 0.25);
+        }
+        .mpv-now-line {
+          position: absolute; left: 0; right: 0; height: 2px; background: #e05270;
+          z-index: 6; pointer-events: none;
+        }
+        .mpv-lane-cal .mpv-now-line::before {
+          content: ''; position: absolute; left: -3px; top: -3px; width: 8px; height: 8px;
+          border-radius: 50%; background: #e05270;
+        }
+        .mpv-ev-block {
+          position: absolute; border-radius: 5px; padding: 2px 5px; font-size: 10.5px;
+          line-height: 1.25; overflow: hidden; z-index: 2; font-weight: 600; box-sizing: border-box;
+        }
+        .mpv-plan-card {
+          border-radius: 8px; padding: 5px 6px; font-size: 11px; line-height: 1.3;
+          border: 1px solid rgba(93,103,182,0.22); border-left: 3.5px solid #7568d6;
+          color: #272b4a; box-sizing: border-box; box-shadow: 0 1px 3px rgba(66,78,163,0.07);
+        }
+        .mpv-plan-card.is-timed { position: absolute; z-index: 3; overflow-y: auto; -webkit-overflow-scrolling: touch; }
+        .mpv-plan-card.st-pending { border-left-color: #d98a2b; border-color: #ebc38e; }
+        .mpv-plan-card.st-missed {
+          border-left-color: #dc4c64; border-color: #eb8c9c;
+          box-shadow: 0 0 0 1px rgba(220,76,100,0.22), 0 2px 6px rgba(220,76,100,0.12);
+        }
+        .mpv-plan-card.st-done { border-left-color: #2e8b62; }
+        .mpv-plan-card.st-done .mpv-p-title { text-decoration: line-through; color: #5f6886; }
+        .mpv-plan-card.st-abandoned { opacity: 0.48; border-left-color: #9aa0b8; }
+        .mpv-plan-card.st-abandoned .mpv-p-title { text-decoration: line-through; }
+        .mpv-p-top { display: flex; align-items: flex-start; gap: 5px; }
+        .mpv-p-cb { margin: 1px 0 0; width: 15px; height: 15px; accent-color: #5b68c4; flex-shrink: 0; }
+        .mpv-p-title { font-weight: 700; word-break: break-word; flex: 1; min-width: 0; font-size: 11.5px; }
+        .mpv-p-stbadge {
+          font-size: 9.5px; padding: 1px 5px; border-radius: 99px; font-weight: 700; white-space: nowrap; flex-shrink: 0;
+        }
+        .mpv-p-stbadge.pending { background: #fff1db; color: #a65c0e; border: 1px solid #f0cb93; }
+        .mpv-p-stbadge.missed { background: #ffe4e9; color: #b92440; border: 1px solid #f5a9b7; }
+        .mpv-p-stbadge.abandoned { background: #eef0f7; color: #727996; }
+        .mpv-p-stbadge.viewonly { background: rgba(255,255,255,0.75); color: #676f96; border: 1px solid rgba(120,130,185,0.25); }
+        .mpv-p-time {
+          margin-top: 2px; font-size: 10.5px; font-weight: 700; color: #47508a;
+          font-variant-numeric: tabular-nums; white-space: nowrap;
+        }
+        .mpv-p-prog {
+          display: flex; align-items: center; gap: 5px; margin-top: 3px;
+          padding: 2px 5px; border-radius: 5px; background: rgba(255,255,255,0.78);
+          border: 1px solid rgba(93,103,182,0.16);
+        }
+        .mpv-p-prog-track {
+          flex: 1; height: 5px; border-radius: 99px; background: rgba(109,121,211,0.18); overflow: hidden; min-width: 24px;
+        }
+        .mpv-p-prog-fill { height: 100%; border-radius: 99px; background: linear-gradient(90deg, #6b78d6, #967be0); }
+        .mpv-p-prog-txt { font-size: 9.5px; font-weight: 700; color: #47508a; white-space: nowrap; font-variant-numeric: tabular-nums; }
+        .mpv-p-meta { display: flex; flex-wrap: wrap; gap: 3px; margin-top: 3px; }
+        .mpv-chip {
+          display: inline-flex; align-items: center; gap: 2px; font-size: 10px;
+          padding: 1px 5px; border-radius: 5px; background: rgba(255,255,255,0.84);
+          border: 1px solid rgba(93,103,182,0.18); color: #3c447c; font-weight: 600;
+          max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+        }
+        .mpv-chip.is-ctx { background: rgba(255,255,255,0.72); color: #5b4db5; }
+        .mpv-chip.is-cd { background: #fff5f8; border-color: #f3c4d3; color: #b2375a; }
+        .mpv-p-quick { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 5px; }
+
+        /* 手机版底部弹出计划编辑器 */
+        #mPlanEditorModal {
+          position: fixed; inset: 0; background: rgba(34,38,68,0.44); backdrop-filter: blur(2px);
+          z-index: 9999; display: none; align-items: flex-end; justify-content: center;
+        }
+        #mPlanEditorModal.show { display: flex; }
+        .mpm-box {
+          width: 100%; max-width: 520px; max-height: 90dvh; overflow-y: auto; background: #fff;
+          border-radius: 18px 18px 0 0; box-shadow: 0 -10px 36px rgba(34,39,79,0.26);
+          display: flex; flex-direction: column; -webkit-overflow-scrolling: touch;
+        }
+        .mpm-head {
+          display: flex; align-items: center; justify-content: space-between; padding: 12px 16px 10px;
+          background: #fff; border-bottom: 1px solid #eff1fa; position: sticky; top: 0; z-index: 3;
+        }
+        .mpm-head h3 { margin: 0; font-size: 15px; color: #343b70; font-weight: 700; }
+        .mpm-body { padding: 12px 15px 14px; display: flex; flex-direction: column; gap: 11px; font-size: 13px; }
+        .mpm-title-inp {
+          width: 100%; box-sizing: border-box; padding: 10px 12px; font-size: 15px; font-weight: 700;
+          color: #23284b; border: 1.5px solid #dde1f5; border-radius: 11px; background: #fcfcff; outline: none;
+        }
+        .mpm-title-inp:focus { border-color: #6d79d3; background: #fff; }
+        .mpm-subbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+        .mpm-swatches { display: flex; align-items: center; gap: 7px; }
+        .mpm-swatch {
+          width: 24px; height: 24px; border-radius: 50%; border: 2px solid #d7dcf2; box-sizing: border-box;
+        }
+        .mpm-swatch.selected { border-color: #5b68c4; transform: scale(1.12); box-shadow: 0 0 0 2px rgba(91,104,196,0.22); }
+        .mpm-track-pill {
+          display: inline-flex; align-items: center; gap: 5px; padding: 4px 10px; border-radius: 99px;
+          background: #f5f4fe; border: 1px solid #dfe2f6; font-size: 12px; font-weight: 700; color: #464e86;
+        }
+        .mpm-track-pill input { width: 15px; height: 15px; margin: 0; accent-color: #5b68c4; }
+        .mpm-card {
+          background: #faf9fe; border: 1px solid #eaecf8; border-radius: 12px;
+          padding: 10px 11px; display: flex; flex-direction: column; gap: 10px;
+        }
+        .mpm-fg { display: flex; flex-direction: column; gap: 5px; }
+        .mpm-fg-lbl {
+          font-size: 11.5px; font-weight: 700; color: #5a6294;
+          display: flex; align-items: center; justify-content: space-between;
+        }
+        .mpm-inp {
+          width: 100%; box-sizing: border-box; padding: 8px 10px; border: 1px solid #d9def3;
+          border-radius: 9px; font-size: 14px; color: #262a48; background: #fff; font-family: inherit;
+        }
+        .mpm-time-input { font-variant-numeric: tabular-nums; text-align: center; padding: 8px 6px; }
+        .mpm-seg { display: inline-flex; background: #ebedf9; border-radius: 7px; padding: 2px; gap: 2px; }
+        .mpm-seg button {
+          border: none; background: transparent; color: #5e6694; font-size: 11.5px; font-weight: 700;
+          padding: 2px 9px; border-radius: 6px;
+        }
+        .mpm-seg button.active { background: #fff; color: #4852a8; box-shadow: 0 1px 2px rgba(42,49,98,0.12); }
+        .mpm-flex-hint {
+          padding: 8px 10px; border-radius: 9px; background: #f2f1fc; border: 1px dashed #cdd2f0;
+          font-size: 12px; color: #676f9e; text-align: center;
+        }
+        .mpm-ctx-wrap { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+        .mpm-ctx-chip {
+          padding: 4px 10px; border-radius: 99px; font-size: 12px; border: 1px solid #dce0f4;
+          background: #fff; color: #4c5488; font-weight: 600;
+        }
+        .mpm-ctx-chip.selected { background: #5e6bc9; color: #fff; border-color: #5e6bc9; }
+        .mpm-ctx-add {
+          padding: 4px 10px; border-radius: 99px; font-size: 12px; border: 1px dashed #bfc6ea;
+          background: transparent; color: #6069a6; font-weight: 600;
+        }
+        .mpm-acc { border: 1px solid #e7eaf7; border-radius: 12px; background: #fff; overflow: hidden; }
+        .mpm-acc-head {
+          display: flex; align-items: center; justify-content: space-between; gap: 8px;
+          padding: 10px 12px; background: #fcfcff;
+        }
+        .mpm-acc-title { font-size: 12.5px; font-weight: 700; color: #464e86; }
+        .mpm-acc-right { display: flex; align-items: center; gap: 6px; min-width: 0; }
+        .mpm-acc-sum {
+          font-size: 11.5px; color: #6a73b0; font-weight: 600; max-width: 170px;
+          overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+        }
+        .mpm-acc-chev { font-size: 12px; color: #8c93b8; transition: transform 0.15s ease; }
+        .mpm-acc.open .mpm-acc-chev { transform: rotate(180deg); }
+        .mpm-acc-body {
+          display: none; padding: 10px 12px 12px; border-top: 1px solid #eff1fa;
+          flex-direction: column; gap: 9px; background: #fff;
+        }
+        .mpm-acc.open .mpm-acc-body { display: flex; }
+        .mpm-row-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+        .mpm-cd-preview {
+          display: none; align-items: center; justify-content: space-between;
+          padding: 6px 10px; border-radius: 9px; background: #fff5f8; border: 1px solid #f4cad8;
+          color: #b2375a; font-size: 12px; font-weight: 700;
+        }
+        .mpm-cd-preview.show { display: flex; }
+        .mpm-status-strip {
+          display: none; align-items: center; gap: 6px; flex-wrap: wrap;
+          padding: 8px 10px; border-radius: 10px; background: #f6f5fe; border: 1px solid #e1e4f6;
+        }
+        .mpm-foot {
+          display: flex; align-items: center; justify-content: space-between; gap: 8px;
+          padding: 10px 15px calc(12px + env(safe-area-inset-bottom, 0px));
+          border-top: 1px solid #eff1fa; background: #fafafe; position: sticky; bottom: 0; z-index: 3;
+        }
+        .mpm-link-section {
+          margin: 8px 0; padding: 9px 10px; background: rgba(255,255,255,0.88);
+          border: 1px solid var(--border, #e2e5f5); border-radius: 11px;
+        }
+        #mpvProgressToast {
+          position: fixed; left: 50%; bottom: calc(68px + env(safe-area-inset-bottom, 0px));
+          transform: translateX(-50%); z-index: 10000;
+          background: #2f3564; color: #fff; padding: 9px 12px; border-radius: 12px;
+          box-shadow: 0 10px 28px rgba(34,39,79,0.34); display: none; align-items: center;
+          gap: 7px; font-size: 12px; width: calc(100vw - 24px); max-width: 440px;
+          box-sizing: border-box; flex-wrap: wrap;
+        }
+        #mpvProgressToast.show { display: flex; }
+        #mpvProgressToast input[type="number"] {
+          width: 64px; padding: 4px 6px; border-radius: 6px; border: none; font-size: 13px; font-weight: 700;
+        }
+        #mpvProgressToast button {
+          border: none; border-radius: 6px; padding: 5px 10px; font-size: 12px; font-weight: 700;
+        }
+      `;
+      document.head.appendChild(st);
+
+      /* ---------- 日期、24小时制与辅助 ---------- */
+      function pEsc(s) {
+        return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+      }
+      function fmtDateLocal(d) {
+        return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2);
+      }
+      function getLocalTodayStr() { return fmtDateLocal(new Date()); }
+      function parseLocalDate(str) {
+        const m = String(str || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
+        if (!m) return null;
+        return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+      }
+      function addDaysStr(str, delta) {
+        const d = parseLocalDate(str) || new Date();
+        d.setDate(d.getDate() + delta);
+        return fmtDateLocal(d);
+      }
+      function diffDaysFromToday(dateStr) {
+        const d = parseLocalDate(dateStr);
+        if (!d) return 0;
+        const t = parseLocalDate(getLocalTodayStr());
+        return Math.round((t.getTime() - d.getTime()) / 86400000);
+      }
+      function getWeekdayCn(dateStr) {
+        const d = parseLocalDate(dateStr);
+        if (!d) return '';
+        return '周' + ['日', '一', '二', '三', '四', '五', '六'][d.getDay()];
+      }
+      function format24hTime(raw) {
+        const s = String(raw || '').trim().replace('：', ':');
+        if (!s) return '';
+        let h = -1, m = -1;
+        let match = s.match(/^(\d{1,2}):(\d{1,2})/);
+        if (match) { h = parseInt(match[1], 10); m = parseInt(match[2], 10); }
+        else {
+          match = s.match(/^(\d{2})(\d{2})$/);
+          if (match) { h = parseInt(match[1], 10); m = parseInt(match[2], 10); }
+          else {
+            match = s.match(/^(\d{1,2})$/);
+            if (match) { h = parseInt(match[1], 10); m = 0; }
+          }
+        }
+        if (h < 0 || m < 0 || isNaN(h) || isNaN(m)) return '';
+        if (h === 24 && m === 0) { h = 23; m = 59; }
+        h = Math.min(23, Math.max(0, h));
+        m = Math.min(59, Math.max(0, m));
+        return ('0' + h).slice(-2) + ':' + ('0' + m).slice(-2);
+      }
+      function timeToMin(hhmm) {
+        const f = format24hTime(hhmm);
+        if (!f) return -1;
+        const p = f.split(':');
+        return Number(p[0]) * 60 + Number(p[1]);
+      }
+      function minToTime(mins) {
+        const m = Math.max(0, Math.min(23 * 60 + 59, Math.round(mins)));
+        return ('0' + Math.floor(m / 60)).slice(-2) + ':' + ('0' + (m % 60)).slice(-2);
+      }
+      function hexToSoftRgba(hex, alpha) {
+        const m = String(hex || '').replace('#', '').match(/^([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i);
+        if (!m) return 'rgba(109,121,211,' + alpha + ')';
+        return 'rgba(' + parseInt(m[1], 16) + ',' + parseInt(m[2], 16) + ',' + parseInt(m[3], 16) + ',' + alpha + ')';
+      }
+      function getContextIcon(ctx) {
+        const hit = PRESET_CONTEXTS.find(function(x) { return x.key === ctx || x.label === ctx; });
+        return hit ? hit.icon : '🏷️';
+      }
+      function getContextLabel(ctx) {
+        const hit = PRESET_CONTEXTS.find(function(x) { return x.key === ctx; });
+        return hit ? hit.label : ctx;
+      }
+      function extractYmdFromVal(val) {
+        if (!val) return '';
+        const s = String(val).trim();
+        const m = s.match(/(\d{4})[\/\-](\d{1,2})[\/\-](\d{1,2})/);
+        if (m) return m[1] + '-' + ('0' + m[2]).slice(-2) + '-' + ('0' + m[3]).slice(-2);
+        return '';
+      }
+
+      /* ---------- 方案 A 状态引擎 ---------- */
+      function getPlanVisualStatus(p) {
+        if (!p) return 'active';
+        if (p.status === 'done') return 'done';
+        if (p.status === 'abandoned') return 'abandoned';
+        if (p.trackCompletion === false) return 'viewonly';
+        const diff = diffDaysFromToday(p.date);
+        if (diff === 1) return 'pending';
+        if (diff >= 2) return 'missed';
+        return 'active';
+      }
+
+      function savePlansCache() {
+        try { localStorage.setItem(PLAN_CACHE_KEY, JSON.stringify(state.plans || [])); } catch (e) {}
+      }
+
+      function fetchPlansFromCloud(cb) {
+        if (navigator.onLine === false) return;
+        if (typeof google === 'undefined' || !google.script || !google.script.run) return;
+        google.script.run.withSuccessHandler(function(list) {
+          if (Array.isArray(list)) {
+            state.plans = list;
+            savePlansCache();
+            if (pvState.active) renderPlanView();
+            refreshCardOverlayPlans();
+            refreshNoteOverlayPlans();
+          }
+          if (typeof cb === 'function') cb();
+        }).withFailureHandler(function() {}).getPlansData();
+      }
+
+      function fetchUpcomingCalendar(force) {
+        if (navigator.onLine === false || pvState.upcomingLoading) return;
+        if (!force && Array.isArray(pvState.upcomingCal)) return;
+        if (typeof google === 'undefined' || !google.script || !google.script.run) return;
+        pvState.upcomingLoading = true;
+        renderCountdownPickerOptions();
+        google.script.run
+          .withSuccessHandler(function(list) {
+            pvState.upcomingLoading = false;
+            if (Array.isArray(list)) pvState.upcomingCal = list;
+            renderCountdownPickerOptions();
+          })
+          .withFailureHandler(function() {
+            pvState.upcomingLoading = false;
+            pvState.upcomingCal = pvState.upcomingCal || [];
+            renderCountdownPickerOptions();
+          })
+          .getUpcomingCalendarEvents(180);
+      }
+
+      /* ---------- 卡片 / 书本 / 笔记查询 ---------- */
+      function getCardById(id) {
+        if (!id) return null;
+        return (state.cards || []).find(function(c) { return String(c.id).trim() === String(id).trim(); }) || null;
+      }
+      function getCardPct(c) {
+        if (!c) return 0;
+        if (typeof c.progress === 'number' && !isNaN(c.progress)) return Math.min(100, Math.max(0, Math.round(c.progress)));
+        const tar = Number(c.targetVal) || 0;
+        const cur = Number(c.currentVal) || 0;
+        return tar > 0 ? Math.min(100, Math.max(0, Math.round(cur / tar * 100))) : 0;
+      }
+      function getBookById(id) {
+        if (!id) return null;
+        return (state.books || []).find(function(b) { return String(b.id || b.bookId || '').trim() === String(id).trim(); }) || null;
+      }
+      function getBookPct(b) {
+        if (!b) return null;
+        if (typeof b.progress === 'number' && !isNaN(b.progress)) return Math.min(100, Math.max(0, Math.round(b.progress)));
+        if (Number(b.totalPages) > 0) return Math.min(100, Math.max(0, Math.round((Number(b.currentPage || b.readPages || 0) / Number(b.totalPages)) * 100)));
+        return null;
+      }
+      function getBookLabel(b) {
+        if (!b) return '';
+        const title = b.title || b.name || '书本';
+        const bp = getBookPct(b);
+        return bp !== null ? (title + ' · ' + bp + '%') : title;
+      }
+      function getNoteById(id) {
+        if (!id) return null;
+        return (state.notes || []).find(function(n) { return String(n.id).trim() === String(id).trim(); }) || null;
+      }
+      function formatCountdownBadge(title, dateStr) {
+        if (!dateStr) return '';
+        const d = parseLocalDate(dateStr);
+        if (!d) return '';
+        const t = parseLocalDate(getLocalTodayStr());
+        const diff = Math.round((d.getTime() - t.getTime()) / 86400000);
+        const label = title ? (title + ' ') : '';
+        if (diff > 0) return '⏳ ' + label + '倒数 ' + diff + '天';
+        if (diff === 0) return '⏳ ' + label + '就是今天';
+        return '⏳ ' + label + '已过 ' + Math.abs(diff) + '天';
+      }
+
+      /* ---------- 精准解析手机版 state.calendar（dateKey / isAllDay / startTime / endTime） ---------- */
+      function parseMobileEventForDate(ev, targetDateStr) {
+        if (!ev) return null;
+        const dk = ev.dateKey || extractYmdFromVal(ev.date || ev.startDate || ev.start);
+        if (dk !== targetDateStr) return null;
+        if (ev.isAllDay || ev.allDay) return { allDay: true };
+        const sm = timeToMin(ev.startTime);
+        if (sm < 0) return { allDay: true };
+        let em = ev.endTime ? timeToMin(ev.endTime) : (sm + 60);
+        if (em <= sm) em = Math.min(1440, sm + 45);
+        return { allDay: false, startMin: sm, endMin: Math.max(sm + 20, em) };
+      }
+
+      function layoutOverlaps(items) {
+        const sorted = items.slice().sort(function(a, b) { return a.startMin - b.startMin || b.endMin - a.endMin; });
+        const clusters = [];
+        let cur = [], curMaxEnd = -1;
+        sorted.forEach(function(it) {
+          if (!cur.length || it.startMin < curMaxEnd) {
+            cur.push(it);
+            if (it.endMin > curMaxEnd) curMaxEnd = it.endMin;
+          } else {
+            clusters.push(cur);
+            cur = [it];
+            curMaxEnd = it.endMin;
+          }
+        });
+        if (cur.length) clusters.push(cur);
+
+        clusters.forEach(function(cluster) {
+          const colEnds = [];
+          cluster.forEach(function(it) {
+            let col = colEnds.findIndex(function(endM) { return endM <= it.startMin; });
+            if (col === -1) { col = colEnds.length; colEnds.push(it.endMin); }
+            else colEnds[col] = it.endMin;
+            it._col = col;
+          });
+          const total = Math.max(1, colEnds.length);
+          cluster.forEach(function(it) { it._total = total; });
+        });
+        return sorted;
+      }
+
+      /* ---------- 红圈位置挂载「✦ 计划」按钮 & 双轨容器 ---------- */
+      function mountMobilePlanUI() {
+        const modeBtn = document.getElementById('mCalModeBtn');
+        const btnGroup = modeBtn ? modeBtn.parentElement : null;
+        if (btnGroup && !document.getElementById('mPlanModeBtn')) {
+          const btn = document.createElement('button');
+          btn.id = 'mPlanModeBtn';
+          btn.type = 'button';
+          btn.className = 'btn-ghost';
+          btn.textContent = '✦ 计划';
+          btn.onclick = function() { toggleMobilePlanView(); };
+          btnGroup.insertBefore(btn, btnGroup.firstChild);
+        }
+
+        const ttWrap = document.getElementById('mTimetableWrap');
+        if (ttWrap && !document.getElementById('mPlanViewWrap')) {
+          const pv = document.createElement('div');
+          pv.id = 'mPlanViewWrap';
+          ttWrap.parentNode.insertBefore(pv, ttWrap.nextSibling);
+        }
+      }
+
+      function applyMobilePlanModeVisibility() {
+        mountMobilePlanUI();
+        const tt = document.getElementById('mTimetableWrap');
+        const evList = document.getElementById('mEvList');
+        const pv = document.getElementById('mPlanViewWrap');
+        const planBtn = document.getElementById('mPlanModeBtn');
+        const titleEl = document.getElementById('mEvListTitle');
+
+        if (planBtn) planBtn.classList.toggle('is-active', pvState.active);
+        if (pvState.active) {
+          if (tt) tt.style.display = 'none';
+          if (evList) evList.style.display = 'none';
+          if (pv) pv.classList.add('show');
+          if (titleEl) titleEl.textContent = '✦ 计划视角';
+        } else {
+          if (pv) pv.classList.remove('show');
+        }
+      }
+
+      function toggleMobilePlanView(forceState) {
+        pvState.active = (typeof forceState === 'boolean') ? forceState : !pvState.active;
+        if (pvState.active) {
+          if (state.selectedDateKey && /^\d{4}-\d{2}-\d{2}$/.test(state.selectedDateKey)) {
+            pvState.dateStr = state.selectedDateKey;
+          }
+          applyMobilePlanModeVisibility();
+          renderPlanView(true);
+        } else {
+          applyMobilePlanModeVisibility();
+          if (typeof updateMobileCalModeUI === 'function') updateMobileCalModeUI();
+        }
+      }
+
+      /* ---------- 渲染单个计划卡片（时间下方显示进度） ---------- */
+      function buildPlanCardHtml(p, isTimed, posStyle) {
+        const vs = getPlanVisualStatus(p);
+        const stCls = 'st-' + vs;
+        const bg = p.color || '#f3ecfc';
+
+        let stBadge = '';
+        if (vs === 'pending') stBadge = '<span class="mpv-p-stbadge pending">⏳待确认</span>';
+        else if (vs === 'missed') stBadge = '<span class="mpv-p-stbadge missed">⚠错过</span>';
+        else if (vs === 'abandoned') stBadge = '<span class="mpv-p-stbadge abandoned">已放弃</span>';
+        else if (vs === 'viewonly') stBadge = '<span class="mpv-p-stbadge viewonly">👁仅看</span>';
+
+        const cbHtml = p.trackCompletion !== false
+          ? '<input type="checkbox" class="mpv-p-cb" ' + (vs === 'done' ? 'checked' : '') + ' onclick="event.stopPropagation();window.__mpvApi.toggleDone(\'' + pEsc(p.id) + '\', this.checked)">'
+          : '';
+
+        const st24 = format24hTime(p.startTime);
+        const et24 = format24hTime(p.endTime);
+        const timeHtml = st24
+          ? '<div class="mpv-p-time">🕒 ' + pEsc(st24 + (et24 ? '–' + et24 : '')) + '</div>'
+          : '';
+
+        const card = getCardById(p.cardId);
+        const book = getBookById(p.bookId);
+        let progHtml = '';
+        if (card) {
+          const pct = getCardPct(card);
+          const hasUnit = card.unit && card.unit !== '%' && Number(card.targetVal) > 0;
+          const progTxt = hasUnit
+            ? (pct + '% · ' + (Number(card.currentVal) || 0) + '/' + Number(card.targetVal) + card.unit)
+            : (pct + '%');
+          progHtml = '<div class="mpv-p-prog" onclick="event.stopPropagation();window.__mpvApi.openCard(\'' + pEsc(card.id) + '\')">' +
+            '<div class="mpv-p-prog-track"><div class="mpv-p-prog-fill" style="width:' + pct + '%;"></div></div>' +
+            '<span class="mpv-p-prog-txt">' + pEsc(progTxt) + '</span>' +
+          '</div>';
+        } else if (book) {
+          const bp = getBookPct(book);
+          if (bp !== null) {
+            progHtml = '<div class="mpv-p-prog">' +
+              '<div class="mpv-p-prog-track"><div class="mpv-p-prog-fill" style="width:' + bp + '%;"></div></div>' +
+              '<span class="mpv-p-prog-txt">📖 ' + bp + '%</span>' +
+            '</div>';
+          }
+        }
+
+        const chips = [];
+        (p.contexts || []).forEach(function(ctx) {
+          chips.push('<span class="mpv-chip is-ctx">' + getContextIcon(ctx) + ' ' + pEsc(getContextLabel(ctx)) + '</span>');
+        });
+        if (card) {
+          chips.push('<span class="mpv-chip" onclick="event.stopPropagation();window.__mpvApi.openCard(\'' + pEsc(card.id) + '\')">🗂️ ' + pEsc(card.title || '卡片') + '</span>');
+        }
+        if (book) {
+          chips.push('<span class="mpv-chip">📖 ' + pEsc(book.title || book.name || '书本') + '</span>');
+        }
+        const note = getNoteById(p.noteId);
+        if (note) {
+          chips.push('<span class="mpv-chip" onclick="event.stopPropagation();window.__mpvApi.openNote(\'' + pEsc(note.id) + '\')">📄 ' + pEsc(note.title || '笔记') + '</span>');
+        }
+        if (p.countdownDate) {
+          chips.push('<span class="mpv-chip is-cd">' + pEsc(formatCountdownBadge(p.countdownTitle, p.countdownDate)) + '</span>');
+        }
+
+        let quickHtml = '';
+        if (vs === 'pending' || vs === 'missed') {
+          quickHtml = '<div class="mpv-p-quick" onclick="event.stopPropagation()">' +
+            '<button type="button" class="mpv-mini-btn ok" onclick="window.__mpvApi.toggleDone(\'' + pEsc(p.id) + '\', true)">✓补完成</button>' +
+            '<button type="button" class="mpv-mini-btn" onclick="window.__mpvApi.moveToToday(\'' + pEsc(p.id) + '\')">→今天</button>' +
+            '<button type="button" class="mpv-mini-btn giveup" onclick="window.__mpvApi.abandon(\'' + pEsc(p.id) + '\')">放弃</button>' +
+            '</div>';
+        }
+
+        return '<div class="mpv-plan-card ' + (isTimed ? 'is-timed ' : '') + stCls + '" style="background:' + pEsc(bg) + ';' + (posStyle || '') + '" onclick="event.stopPropagation();window.__mpvApi.openModal(\'' + pEsc(p.id) + '\')">' +
+          '<div class="mpv-p-top">' + cbHtml + '<span class="mpv-p-title">' + pEsc(p.title || '未命名计划') + '</span>' + stBadge + '</div>' +
+          timeHtml +
+          progHtml +
+          (chips.length ? '<div class="mpv-p-meta">' + chips.join('') + '</div>' : '') +
+          quickHtml +
+          '</div>';
+      }
+
+      /* ---------- 渲染主双轨视图 ---------- */
+      function renderPlanView(autoScroll) {
+        const pv = document.getElementById('mPlanViewWrap');
+        if (!pv) return;
+
+        const dateStr = pvState.dateStr;
+        const todayStr = getLocalTodayStr();
+        const isToday = (dateStr === todayStr);
+        const shortDate = dateStr.slice(5).replace('-', '/') + ' ' + getWeekdayCn(dateStr);
+
+        // 1. 顶部待确认 & 错过结算条
+        const unresolved = (state.plans || []).filter(function(p) {
+          const vs = getPlanVisualStatus(p);
+          return vs === 'pending' || vs === 'missed';
+        }).sort(function(a, b) { return String(b.date).localeCompare(String(a.date)); });
+
+        const pendingCnt = unresolved.filter(function(p) { return getPlanVisualStatus(p) === 'pending'; }).length;
+        const missedCnt = unresolved.filter(function(p) { return getPlanVisualStatus(p) === 'missed'; }).length;
+
+        let alertHtml = '';
+        if (unresolved.length > 0) {
+          const parts = [];
+          if (pendingCnt) parts.push('⏳ ' + pendingCnt + '条待确认');
+          if (missedCnt) parts.push('⚠ ' + missedCnt + '条错过');
+          alertHtml = '<div class="mpv-alert-bar ' + (missedCnt ? 'has-missed' : '') + '">' +
+            '<div class="mpv-alert-head" onclick="window.__mpvApi.toggleAlert()">' +
+            '<span>' + parts.join(' · ') + '</span>' +
+            '<span>' + (pvState.alertExpanded ? '收起 ▴' : '处理 ▾') + '</span>' +
+            '</div>' +
+            '<div class="mpv-alert-list ' + (pvState.alertExpanded ? 'open' : '') + '">' +
+            unresolved.map(function(p) {
+              const vs = getPlanVisualStatus(p);
+              const card = getCardById(p.cardId);
+              const tStr = format24hTime(p.startTime);
+              return '<div class="mpv-alert-item is-' + vs + '">' +
+                '<div class="mpv-alert-info" onclick="window.__mpvApi.openModal(\'' + pEsc(p.id) + '\')">' +
+                '<div class="mpv-alert-title">' + pEsc(p.title || '未命名计划') + '</div>' +
+                '<div class="mpv-alert-sub">' + pEsc(p.date.slice(5)) + (tStr ? ' ' + pEsc(tStr) : ' 弹性') + (card ? ' · 🗂️' + pEsc(card.title) : '') + '</div>' +
+                '</div>' +
+                '<div class="mpv-alert-acts">' +
+                '<button type="button" class="mpv-mini-btn ok" onclick="window.__mpvApi.toggleDone(\'' + pEsc(p.id) + '\', true)">✓</button>' +
+                '<button type="button" class="mpv-mini-btn" onclick="window.__mpvApi.moveToToday(\'' + pEsc(p.id) + '\')">→今</button>' +
+                '<button type="button" class="mpv-mini-btn giveup" onclick="window.__mpvApi.abandon(\'' + pEsc(p.id) + '\')">放弃</button>' +
+                '</div></div>';
+            }).join('') +
+            '</div></div>';
+        }
+
+        // 2. 当天计划与情境筛选
+        const dayPlansAll = (state.plans || []).filter(function(p) { return p && p.date === dateStr; });
+        const dayContexts = [];
+        dayPlansAll.forEach(function(p) {
+          (p.contexts || []).forEach(function(c) { if (dayContexts.indexOf(c) === -1) dayContexts.push(c); });
+        });
+        if (pvState.ctxFilter && dayContexts.indexOf(pvState.ctxFilter) === -1) pvState.ctxFilter = '';
+
+        const ctxBarHtml = dayContexts.length
+          ? '<div class="mpv-ctx-bar">' +
+            '<button type="button" class="mpv-ctx-pill ' + (!pvState.ctxFilter ? 'active' : '') + '" onclick="window.__mpvApi.setCtxFilter(\'\')">全部 ' + dayPlansAll.length + '</button>' +
+            dayContexts.map(function(c) {
+              return '<button type="button" class="mpv-ctx-pill ' + (pvState.ctxFilter === c ? 'active' : '') + '" onclick="window.__mpvApi.setCtxFilter(\'' + pEsc(c) + '\')">' + getContextIcon(c) + ' ' + pEsc(getContextLabel(c)) + '</button>';
+            }).join('') + '</div>'
+          : '';
+
+        const dayPlans = pvState.ctxFilter
+          ? dayPlansAll.filter(function(p) { return (p.contexts || []).indexOf(pvState.ctxFilter) >= 0; })
+          : dayPlansAll;
+
+        const flexPlans = dayPlans.filter(function(p) { return !format24hTime(p.startTime); });
+        const timedPlansRaw = dayPlans.filter(function(p) { return !!format24hTime(p.startTime); }).map(function(p) {
+          const sm = timeToMin(p.startTime);
+          let em = p.endTime ? timeToMin(p.endTime) : (sm + 60);
+          if (em <= sm) em = Math.min(1440, sm + 45);
+          return { plan: p, startMin: sm, endMin: em };
+        });
+        const timedPlans = layoutOverlaps(timedPlansRaw);
+
+        // 3. 当天日历事件（左栏对照）
+        const allDayEvents = [];
+        const timedEventsRaw = [];
+        (state.calendar || []).forEach(function(ev) {
+          const r = parseMobileEventForDate(ev, dateStr);
+          if (!r) return;
+          if (r.allDay) allDayEvents.push(ev);
+          else timedEventsRaw.push({ ev: ev, startMin: r.startMin, endMin: r.endMin });
+        });
+        const timedEvents = layoutOverlaps(timedEventsRaw);
+
+        const allDayCalHtml = allDayEvents.length
+          ? allDayEvents.map(function(ev) {
+              const col = typeof getEvColor === 'function' ? getEvColor(ev) : (ev.color || '#5b68c4');
+              const clickAttr = (typeof openEventOverlay === 'function' && ev.id) ? ' onclick="openEventOverlay(\'' + pEsc(ev.id) + '\')"' : '';
+              return '<div class="m-tt-allday-pill" style="background:' + hexToSoftRgba(col, 0.16) + ';color:' + pEsc(col) + ';border-left:3px solid ' + pEsc(col) + ';"' + clickAttr + '>' + pEsc(ev.title || '(无标题)') + '</div>';
+            }).join('')
+          : '<span style="font-size:10.5px;color:#c2c7de;padding:2px;">无全天</span>';
+
+        const allDayPlanHtml = flexPlans.length
+          ? flexPlans.map(function(p) { return buildPlanCardHtml(p, false, ''); }).join('')
+          : '<div class="mpv-allday-hint">+ 点此添弹性计划</div>';
+
+        // 4. 时间轴与左右双轨块
+        let hoursHtml = '';
+        for (let h = 0; h < 24; h++) {
+          hoursHtml += '<div class="mpv-hour-lbl" style="top:' + (h * HOUR_PX) + 'px;">' + ('0' + h).slice(-2) + ':00</div>';
+        }
+
+        const nowLineHtml = isToday
+          ? (function() {
+              const now = new Date();
+              const topPx = ((now.getHours() * 60 + now.getMinutes()) / 60) * HOUR_PX;
+              return '<div class="mpv-now-line" style="top:' + topPx.toFixed(1) + 'px;"></div>';
+            })()
+          : '';
+
+        const calBlocksHtml = timedEvents.map(function(it) {
+          const ev = it.ev;
+          const col = typeof getEvColor === 'function' ? getEvColor(ev) : (ev.color || '#5b68c4');
+          const top = (it.startMin / 60) * HOUR_PX;
+          const height = Math.max(24, ((it.endMin - it.startMin) / 60) * HOUR_PX - 2);
+          const w = 100 / it._total;
+          const l = it._col * w;
+          const clickAttr = (typeof openEventOverlay === 'function' && ev.id) ? ' onclick="openEventOverlay(\'' + pEsc(ev.id) + '\')"' : '';
+          return '<div class="mpv-ev-block" style="top:' + top.toFixed(1) + 'px;height:' + height.toFixed(1) + 'px;left:calc(' + l.toFixed(2) + '% + 2px);width:calc(' + w.toFixed(2) + '% - 4px);background:' + hexToSoftRgba(col, 0.16) + ';color:' + pEsc(col) + ';border-left:3px solid ' + pEsc(col) + ';"' + clickAttr + '>' +
+            '<div>' + pEsc(ev.title || '(无标题)') + '</div></div>';
+        }).join('');
+
+        const planBlocksHtml = timedPlans.map(function(it) {
+          const top = (it.startMin / 60) * HOUR_PX;
+          const height = Math.max(40, ((it.endMin - it.startMin) / 60) * HOUR_PX - 2);
+          const w = 100 / it._total;
+          const l = it._col * w;
+          const posStyle = 'top:' + top.toFixed(1) + 'px;min-height:' + height.toFixed(1) + 'px;max-height:' + Math.max(height + 36, 78).toFixed(1) + 'px;left:calc(' + l.toFixed(2) + '% + 2px);width:calc(' + w.toFixed(2) + '% - 4px);';
+          return buildPlanCardHtml(it.plan, true, posStyle);
+        }).join('');
+
+        const prevScroll = pv.querySelector('.mpv-scroll') ? pv.querySelector('.mpv-scroll').scrollTop : -1;
+
+        pv.innerHTML =
+          '<div class="mpv-topbar">' +
+            '<div class="mpv-date-nav">' +
+              '<button type="button" onclick="window.__mpvApi.shiftDay(-1)">‹</button>' +
+              '<span class="mpv-date-lbl">' + pEsc(shortDate) + (isToday ? '·今' : '') +
+                '<input type="date" value="' + pEsc(dateStr) + '" onchange="window.__mpvApi.jumpDate(this.value)">' +
+              '</span>' +
+              '<button type="button" onclick="window.__mpvApi.shiftDay(1)">›</button>' +
+              (!isToday ? '<button type="button" onclick="window.__mpvApi.jumpDate(\'' + todayStr + '\')">今</button>' : '') +
+            '</div>' +
+            '<button type="button" class="btn-primary" style="padding:4px 10px;font-size:12px;white-space:nowrap;" onclick="window.__mpvApi.openModal(null, { date: \'' + pEsc(dateStr) + '\' })">+ 计划</button>' +
+          '</div>' +
+          alertHtml +
+          ctxBarHtml +
+          '<div class="mpv-scroll">' +
+            '<div class="mpv-sticky-head">' +
+              '<div class="mpv-col-head"><div>时</div><div>日程</div><div class="mpv-h-plan">计划</div></div>' +
+              '<div class="mpv-allday">' +
+                '<div class="mpv-allday-lbl">全天<br>弹性</div>' +
+                '<div class="mpv-allday-cal">' + allDayCalHtml + '</div>' +
+                '<div class="mpv-allday-plan" onclick="window.__mpvApi.openModal(null, { date: \'' + pEsc(dateStr) + '\' })">' + allDayPlanHtml + '</div>' +
+              '</div>' +
+            '</div>' +
+            '<div class="mpv-body">' +
+              '<div class="mpv-axis">' + hoursHtml + '</div>' +
+              '<div class="mpv-lane-cal">' + nowLineHtml + calBlocksHtml + '</div>' +
+              '<div class="mpv-lane-plan" onclick="window.__mpvApi.onLaneClick(event)">' + nowLineHtml + planBlocksHtml + '</div>' +
+            '</div>' +
+          '</div>';
+
+        const scrollEl = pv.querySelector('.mpv-scroll');
+        if (scrollEl) {
+          if (autoScroll || prevScroll < 0) {
+            let focusHour = 6;
+            if (isToday) focusHour = Math.max(5, new Date().getHours() - 1);
+            scrollEl.scrollTop = focusHour * HOUR_PX;
+          } else {
+            scrollEl.scrollTop = prevScroll;
+          }
+        }
+      }
+
+      /* ---------- 手机版底部弹出计划编辑器（精简分组 + 24小时制） ---------- */
+      function ensurePlanModalDom() {
+        if (document.getElementById('mPlanEditorModal')) return;
+        let time24Opts = '';
+        for (let h = 0; h < 24; h++) {
+          const hh = ('0' + h).slice(-2);
+          time24Opts += '<option value="' + hh + ':00"><option value="' + hh + ':30">';
+        }
+        const div = document.createElement('div');
+        div.id = 'mPlanEditorModal';
+        div.innerHTML =
+          '<datalist id="mpmTime24List">' + time24Opts + '</datalist>' +
+          '<div class="mpm-box" onclick="event.stopPropagation()">' +
+            '<div class="mpm-head">' +
+              '<h3 id="mpmModalTitle">✦ 新建计划</h3>' +
+              '<button type="button" class="btn-ghost" style="padding:3px 9px;" onclick="window.__mpvApi.closeModal()">✕</button>' +
+            '</div>' +
+            '<div class="mpm-body">' +
+              '<input type="hidden" id="mpmId">' +
+              '<input type="hidden" id="mpmStatus" value="active">' +
+
+              '<input type="text" id="mpmTitle" class="mpm-title-inp" placeholder="计划标题...">' +
+              '<div class="mpm-subbar">' +
+                '<div class="mpm-swatches" id="mpmSwatches">' +
+                  PLAN_SWATCHES.map(function(c) {
+                    return '<span class="mpm-swatch" data-color="' + c + '" style="background:' + c + ';" onclick="window.__mpvApi.pickColor(\'' + c + '\')"></span>';
+                  }).join('') +
+                  '<label style="display:inline-flex;align-items:center;padding:2px 6px;border:1px solid #d7dcf2;border-radius:99px;font-size:12px;">🎨<input type="color" id="mpmCustomColor" value="#f3ecfc" style="width:16px;height:16px;border:none;padding:0;margin-left:2px;background:none;" oninput="window.__mpvApi.pickColor(this.value)"></label>' +
+                '</div>' +
+                '<label class="mpm-track-pill">' +
+                  '<input type="checkbox" id="mpmTrack" checked>' +
+                  '<span>记录完成度</span>' +
+                '</label>' +
+              '</div>' +
+
+              '<div class="mpm-card">' +
+                '<div class="mpm-fg">' +
+                  '<div class="mpm-fg-lbl"><span>📅 日期</span></div>' +
+                  '<input type="date" id="mpmDate" class="mpm-inp">' +
+                '</div>' +
+                '<div class="mpm-fg">' +
+                  '<div class="mpm-fg-lbl">' +
+                    '<span>🕒 时段 (24小时制)</span>' +
+                    '<span class="mpm-seg">' +
+                      '<button type="button" id="mpmModeTimed" class="active" onclick="window.__mpvApi.setTimeMode(\'timed\')">定时</button>' +
+                      '<button type="button" id="mpmModeFlex" onclick="window.__mpvApi.setTimeMode(\'flex\')">弹性</button>' +
+                    '</span>' +
+                  '</div>' +
+                  '<div id="mpmTimeInputsWrap" style="display:flex;gap:6px;align-items:center;">' +
+                    '<input type="text" id="mpmStart" class="mpm-inp mpm-time-input" inputmode="numeric" list="mpmTime24List" maxlength="5" placeholder="09:00" onblur="this.value=window.__mpvApi.norm24h(this.value)">' +
+                    '<span style="color:#8d94b5;">–</span>' +
+                    '<input type="text" id="mpmEnd" class="mpm-inp mpm-time-input" inputmode="numeric" list="mpmTime24List" maxlength="5" placeholder="10:00" onblur="this.value=window.__mpvApi.norm24h(this.value)">' +
+                  '</div>' +
+                  '<div id="mpmFlexHint" class="mpm-flex-hint" style="display:none;">不限时段 · 归入全天弹性区</div>' +
+                '</div>' +
+                '<div class="mpm-fg">' +
+                  '<div class="mpm-fg-lbl"><span>🏷️ 情境</span></div>' +
+                  '<div class="mpm-ctx-wrap" id="mpmCtxChips"></div>' +
+                  '<div id="mpmCustomCtxWrap" style="display:none;gap:6px;margin-top:4px;">' +
+                    '<input type="text" id="mpmCustomCtx" class="mpm-inp" placeholder="输入自定义情境（如：咖啡厅、等车）..." onkeydown="if(event.key===\'Enter\'){event.preventDefault();window.__mpvApi.addCustomCtx();}">' +
+                    '<button type="button" class="btn-primary" style="padding:6px 12px;white-space:nowrap;" onclick="window.__mpvApi.addCustomCtx()">确定</button>' +
+                  '</div>' +
+                '</div>' +
+              '</div>' +
+
+              '<div class="mpm-fg">' +
+                '<div class="mpm-fg-lbl"><span>🗂️ 关联卡片</span><span style="font-weight:500;color:#8b92b5;">自动同步进度</span></div>' +
+                '<select id="mpmCardId" class="mpm-inp"></select>' +
+              '</div>' +
+
+              '<div class="mpm-acc" id="mpmSecMore">' +
+                '<div class="mpm-acc-head" onclick="window.__mpvApi.toggleAcc(\'mpmSecMore\')">' +
+                  '<span class="mpm-acc-title">🔗 笔记 / 书本</span>' +
+                  '<span class="mpm-acc-right"><span class="mpm-acc-sum" id="mpmSumMore">可选</span><span class="mpm-acc-chev">▾</span></span>' +
+                '</div>' +
+                '<div class="mpm-acc-body">' +
+                  '<div class="mpm-fg"><div class="mpm-fg-lbl">📄 关联笔记</div><select id="mpmNoteId" class="mpm-inp" onchange="window.__mpvApi.refreshSummaries()"></select></div>' +
+                  '<div class="mpm-fg" id="mpmBookWrap"><div class="mpm-fg-lbl">📖 关联书本</div><select id="mpmBookId" class="mpm-inp" onchange="window.__mpvApi.refreshSummaries()"></select></div>' +
+                '</div>' +
+              '</div>' +
+
+              '<div class="mpm-acc" id="mpmSecCd">' +
+                '<div class="mpm-acc-head" onclick="window.__mpvApi.toggleAcc(\'mpmSecCd\')">' +
+                  '<span class="mpm-acc-title">⏳ 日历倒数</span>' +
+                  '<span class="mpm-acc-right"><span class="mpm-acc-sum" id="mpmSumCd">可选</span><span class="mpm-acc-chev">▾</span></span>' +
+                '</div>' +
+                '<div class="mpm-acc-body">' +
+                  '<div style="display:flex;gap:6px;align-items:center;">' +
+                    '<input type="text" id="mpmCdSearch" class="mpm-inp" placeholder="🔍 搜未来 180 天日历事件..." oninput="window.__mpvApi.filterCountdown()">' +
+                    '<button type="button" class="btn-ghost" style="padding:7px 10px;white-space:nowrap;" onclick="window.__mpvApi.reloadCalendarEvents()">🔄</button>' +
+                  '</div>' +
+                  '<select id="mpmCdPicker" class="mpm-inp" onchange="window.__mpvApi.onPickCountdown(this.value)"></select>' +
+                  '<div class="mpm-row-2">' +
+                    '<input type="text" id="mpmCdTitle" class="mpm-inp" placeholder="倒数名称" oninput="window.__mpvApi.refreshSummaries()">' +
+                    '<input type="date" id="mpmCdDate" class="mpm-inp" onchange="window.__mpvApi.refreshSummaries()">' +
+                  '</div>' +
+                  '<div id="mpmCdPreview" class="mpm-cd-preview">' +
+                    '<span id="mpmCdPreviewTxt"></span>' +
+                    '<a href="javascript:void(0)" style="color:#b2375a;font-size:11.5px;font-weight:600;" onclick="window.__mpvApi.clearCountdown()">清除</a>' +
+                  '</div>' +
+                '</div>' +
+              '</div>' +
+
+              '<div class="mpm-acc" id="mpmSecMemo">' +
+                '<div class="mpm-acc-head" onclick="window.__mpvApi.toggleAcc(\'mpmSecMemo\')">' +
+                  '<span class="mpm-acc-title">📝 备注</span>' +
+                  '<span class="mpm-acc-right"><span class="mpm-acc-sum" id="mpmSumMemo">可选</span><span class="mpm-acc-chev">▾</span></span>' +
+                '</div>' +
+                '<div class="mpm-acc-body">' +
+                  '<textarea id="mpmMemo" class="mpm-inp" rows="2" placeholder="补充细节、页码..." oninput="window.__mpvApi.refreshSummaries()"></textarea>' +
+                '</div>' +
+              '</div>' +
+
+              '<div id="mpmStatusRow" class="mpm-status-strip"></div>' +
+            '</div>' +
+            '<div class="mpm-foot">' +
+              '<button type="button" id="mpmDelBtn" class="btn-danger" style="display:none;padding:7px 12px;" onclick="window.__mpvApi.removeCurrent()">🗑 删除</button>' +
+              '<div style="display:flex;gap:8px;margin-left:auto;">' +
+                '<button type="button" class="btn-ghost" style="padding:7px 14px;" onclick="window.__mpvApi.closeModal()">取消</button>' +
+                '<button type="button" id="mpmSaveBtn" class="btn-primary" style="padding:7px 16px;" onclick="window.__mpvApi.saveCurrent()">💾 保存</button>' +
+              '</div>' +
+            '</div>' +
+          '</div>';
+        div.onclick = function() { closePlanModal(); };
+        document.body.appendChild(div);
+      }
+
+      function setModalTimeMode(mode) {
+        pvState.timeMode = mode === 'flex' ? 'flex' : 'timed';
+        const btnT = document.getElementById('mpmModeTimed');
+        const btnF = document.getElementById('mpmModeFlex');
+        const wrap = document.getElementById('mpmTimeInputsWrap');
+        const hint = document.getElementById('mpmFlexHint');
+        if (btnT) btnT.classList.toggle('active', pvState.timeMode === 'timed');
+        if (btnF) btnF.classList.toggle('active', pvState.timeMode === 'flex');
+        if (wrap) wrap.style.display = pvState.timeMode === 'timed' ? 'flex' : 'none';
+        if (hint) hint.style.display = pvState.timeMode === 'flex' ? 'block' : 'none';
+        if (pvState.timeMode === 'flex') {
+          const s = document.getElementById('mpmStart');
+          const e = document.getElementById('mpmEnd');
+          if (s) s.value = '';
+          if (e) e.value = '';
+        }
+      }
+
+      function renderModalCtxChips() {
+        const box = document.getElementById('mpmCtxChips');
+        if (!box) return;
+        const all = PRESET_CONTEXTS.map(function(x) { return x.key; });
+        pvState.editingContexts.forEach(function(c) { if (all.indexOf(c) === -1) all.push(c); });
+        box.innerHTML = all.map(function(c) {
+          const sel = pvState.editingContexts.indexOf(c) >= 0;
+          return '<span class="mpm-ctx-chip ' + (sel ? 'selected' : '') + '" onclick="window.__mpvApi.toggleCtx(\'' + pEsc(c) + '\')">' + getContextIcon(c) + ' ' + pEsc(getContextLabel(c)) + '</span>';
+        }).join('') +
+        '<button type="button" class="mpm-ctx-add" onclick="window.__mpvApi.showCustomCtxInput()">+ 自定义</button>';
+      }
+
+      function pickPlanColor(color) {
+        pvState.editingColor = color || '#f3ecfc';
+        const custom = document.getElementById('mpmCustomColor');
+        if (custom && /^#[0-9a-f]{6}$/i.test(pvState.editingColor)) custom.value = pvState.editingColor;
+        document.querySelectorAll('#mpmSwatches .mpm-swatch').forEach(function(el) {
+          el.classList.toggle('selected', (el.dataset.color || '').toLowerCase() === pvState.editingColor.toLowerCase());
+        });
+      }
+
+      function renderCountdownPickerOptions() {
+        const cdSel = document.getElementById('mpmCdPicker');
+        if (!cdSel) return;
+        const kw = (document.getElementById('mpmCdSearch')?.value || '').trim().toLowerCase();
+        const today = getLocalTodayStr();
+
+        const milestones = [];
+        const routines = [];
+        const seen = {};
+
+        if (Array.isArray(pvState.upcomingCal)) {
+          pvState.upcomingCal.forEach(function(ev) {
+            if (!ev || !ev.date || ev.date < today || !ev.title) return;
+            const key = ev.date + '|' + ev.title;
+            if (seen[key]) return;
+            seen[key] = true;
+            if (ev.isRoutine) routines.push(ev);
+            else milestones.push(ev);
+          });
+        }
+
+        (state.calendar || []).forEach(function(ev) {
+          const dStr = ev.dateKey || extractYmdFromVal(ev.date || ev.startDate || ev.start);
+          if (!dStr || dStr < today) return;
+          const title = String(ev.title || '').trim();
+          if (!title) return;
+          const key = dStr + '|' + title;
+          if (seen[key]) return;
+          seen[key] = true;
+          milestones.push({ date: dStr, title: title, calendarName: ev.calendarName || '' });
+        });
+
+        milestones.sort(function(a, b) { return a.date.localeCompare(b.date); });
+        routines.sort(function(a, b) { return a.date.localeCompare(b.date); });
+
+        const cardDues = [];
+        (state.cards || []).forEach(function(c) {
+          if (!c || !c.dueDate) return;
+          const dStr = extractYmdFromVal(c.dueDate);
+          if (!dStr || dStr < today) return;
+          cardDues.push({ date: dStr, title: c.title || '卡片截止' });
+        });
+        cardDues.sort(function(a, b) { return a.date.localeCompare(b.date); });
+
+        const matchKw = function(it) {
+          if (!kw) return true;
+          return (it.title + ' ' + it.date + ' ' + (it.calendarName || '')).toLowerCase().indexOf(kw) >= 0;
+        };
+        const fMile = milestones.filter(matchKw);
+        const fRout = routines.filter(matchKw);
+        const fCard = cardDues.filter(matchKw);
+        const total = fMile.length + fRout.length + fCard.length;
+
+        const firstLabel = pvState.upcomingLoading
+          ? '⏳ 正在加载未来 180 天日历...'
+          : (total > 0 ? ('选择目标日（共 ' + total + ' 条）...') : '暂无匹配日程，可在下方手填');
+
+        let html = '<option value="">' + pEsc(firstLabel) + '</option>';
+        if (fMile.length) {
+          html += '<optgroup label="🌟 日历节点 / 活动">' + fMile.slice(0, 80).map(function(u) {
+            return '<option value="' + pEsc(u.date + '||' + u.title) + '">' + pEsc(u.date.slice(5) + ' · ' + u.title) + '</option>';
+          }).join('') + '</optgroup>';
+        }
+        if (fRout.length) {
+          html += '<optgroup label="🔁 日常日程">' + fRout.slice(0, 30).map(function(u) {
+            return '<option value="' + pEsc(u.date + '||' + u.title) + '">' + pEsc(u.date.slice(5) + ' · ' + u.title) + '</option>';
+          }).join('') + '</optgroup>';
+        }
+        if (fCard.length) {
+          html += '<optgroup label="🗂️ 卡片截止日">' + fCard.slice(0, 40).map(function(u) {
+            return '<option value="' + pEsc(u.date + '||' + u.title) + '">' + pEsc(u.date.slice(5) + ' · ' + u.title) + '</option>';
+          }).join('') + '</optgroup>';
+        }
+        cdSel.innerHTML = html;
+      }
+
+      function refreshModalSummaries() {
+        const nId = document.getElementById('mpmNoteId')?.value || '';
+        const bId = document.getElementById('mpmBookId')?.value || '';
+        const moreParts = [];
+        const nObj = getNoteById(nId);
+        const bObj = getBookById(bId);
+        if (nObj) moreParts.push('📄 ' + (nObj.title || '笔记'));
+        if (bObj) moreParts.push('📖 ' + (bObj.title || bObj.name || '书本'));
+        const sumMore = document.getElementById('mpmSumMore');
+        if (sumMore) sumMore.textContent = moreParts.length ? moreParts.join(' · ') : '可选';
+
+        const cdTitle = (document.getElementById('mpmCdTitle')?.value || '').trim();
+        const cdDate = document.getElementById('mpmCdDate')?.value || '';
+        const cdBadge = cdDate ? formatCountdownBadge(cdTitle, cdDate) : '';
+        const sumCd = document.getElementById('mpmSumCd');
+        if (sumCd) sumCd.textContent = cdBadge ? cdBadge.replace(/^⏳\s*/, '') : '可选';
+        const cdPrev = document.getElementById('mpmCdPreview');
+        const cdPrevTxt = document.getElementById('mpmCdPreviewTxt');
+        if (cdPrev && cdPrevTxt) {
+          cdPrev.classList.toggle('show', !!cdDate);
+          cdPrevTxt.textContent = cdBadge;
+        }
+
+        const memo = (document.getElementById('mpmMemo')?.value || '').trim();
+        const sumMemo = document.getElementById('mpmSumMemo');
+        if (sumMemo) sumMemo.textContent = memo ? (memo.length > 14 ? memo.slice(0, 14) + '…' : memo) : '可选';
+      }
+
+      function populateModalDropdowns(selCardId, selNoteId, selBookId) {
+        const cardSel = document.getElementById('mpmCardId');
+        if (cardSel) {
+          const cards = (state.cards || []).filter(function(c) { return c && c.id; });
+          cardSel.innerHTML = '<option value="">— 不关联卡片 —</option>' + cards.map(function(c) {
+            const prefix = c.parentId ? '↳ ' : '';
+            const label = prefix + (c.title || '无标题') + ' (' + (c.category || '') + ' ' + getCardPct(c) + '%)';
+            return '<option value="' + pEsc(c.id) + '">' + pEsc(label) + '</option>';
+          }).join('');
+          cardSel.value = selCardId || '';
+        }
+
+        const noteSel = document.getElementById('mpmNoteId');
+        if (noteSel) {
+          const notes = (state.notes || []).filter(function(n) {
+            return n && n.id && !n.archived && String(n.tag || '').indexOf('__SYS_') !== 0;
+          });
+          noteSel.innerHTML = '<option value="">— 不关联笔记 —</option>' + notes.map(function(n) {
+            return '<option value="' + pEsc(n.id) + '">' + pEsc(n.title || '无标题') + '</option>';
+          }).join('');
+          noteSel.value = selNoteId || '';
+        }
+
+        const bookWrap = document.getElementById('mpmBookWrap');
+        const bookSel = document.getElementById('mpmBookId');
+        const books = (state.books || []).filter(function(b) { return b && (b.id || b.bookId); });
+        if (bookWrap && bookSel) {
+          if (books.length > 0) {
+            bookWrap.style.display = 'flex';
+            bookSel.innerHTML = '<option value="">— 不关联书本 —</option>' + books.map(function(b) {
+              const bid = b.id || b.bookId;
+              return '<option value="' + pEsc(bid) + '">' + pEsc(getBookLabel(b)) + '</option>';
+            }).join('');
+            bookSel.value = selBookId || '';
+          } else {
+            bookWrap.style.display = 'none';
+            bookSel.innerHTML = '<option value=""></option>';
+          }
+        }
+
+        renderCountdownPickerOptions();
+        fetchUpcomingCalendar(false);
+      }
+
+      function openPlanModal(planId, preset) {
+        ensurePlanModalDom();
+        preset = preset || {};
+        const existing = planId ? (state.plans || []).find(function(p) { return p.id === planId; }) : null;
+
+        document.getElementById('mpmModalTitle').textContent = existing ? '✦ 编辑计划' : '✦ 新建计划';
+        document.getElementById('mpmId').value = existing ? existing.id : '';
+        document.getElementById('mpmStatus').value = existing ? (existing.status || 'active') : 'active';
+        document.getElementById('mpmTitle').value = existing ? existing.title : (preset.title || '');
+        document.getElementById('mpmDate').value = existing ? existing.date : (preset.date || pvState.dateStr || getLocalTodayStr());
+
+        const initStart = format24hTime(existing ? existing.startTime : preset.startTime);
+        const initEnd = format24hTime(existing ? existing.endTime : preset.endTime);
+        document.getElementById('mpmStart').value = initStart;
+        document.getElementById('mpmEnd').value = initEnd;
+        setModalTimeMode(initStart ? 'timed' : 'flex');
+
+        document.getElementById('mpmCdSearch').value = '';
+        document.getElementById('mpmCdTitle').value = existing ? (existing.countdownTitle || '') : '';
+        document.getElementById('mpmCdDate').value = existing ? (existing.countdownDate || '') : '';
+        document.getElementById('mpmTrack').checked = existing ? (existing.trackCompletion !== false) : true;
+        document.getElementById('mpmMemo').value = existing ? (existing.memo || '') : '';
+
+        const cWrap = document.getElementById('mpmCustomCtxWrap');
+        if (cWrap) cWrap.style.display = 'none';
+        document.getElementById('mpmCustomCtx').value = '';
+
+        pvState.editingContexts = existing ? (existing.contexts || []).slice() : [];
+        renderModalCtxChips();
+        pickPlanColor(existing ? existing.color : (preset.color || '#f3ecfc'));
+
+        const selCard = existing ? existing.cardId : (preset.cardId || '');
+        const selNote = existing ? existing.noteId : (preset.noteId || '');
+        const selBook = existing ? existing.bookId : (preset.bookId || '');
+        populateModalDropdowns(selCard, selNote, selBook);
+
+        document.getElementById('mpmSecMore').classList.toggle('open', !!(selNote || selBook));
+        document.getElementById('mpmSecCd').classList.toggle('open', !!(existing && existing.countdownDate));
+        document.getElementById('mpmSecMemo').classList.toggle('open', !!(existing && existing.memo));
+        refreshModalSummaries();
+
+        document.getElementById('mpmDelBtn').style.display = existing ? 'inline-flex' : 'none';
+
+        const stRow = document.getElementById('mpmStatusRow');
+        if (existing) {
+          const vs = getPlanVisualStatus(existing);
+          const labels = { active: '进行中', pending: '⏳ 昨日待确认', missed: '⚠ 已错过', done: '✓ 已完成', abandoned: '已放弃', viewonly: '👁 仅查看' };
+          stRow.style.display = 'flex';
+          stRow.innerHTML = '<span style="font-size:12px;color:#555d8c;font-weight:700;">状态：' + (labels[vs] || vs) + '</span>' +
+            (vs !== 'done' && existing.trackCompletion !== false ? '<button type="button" class="mpv-mini-btn ok" onclick="document.getElementById(\'mpmStatus\').value=\'done\';window.__mpvApi.saveCurrent();">✓ 完成</button>' : '') +
+            (vs === 'pending' || vs === 'missed' || vs === 'abandoned'
+              ? '<button type="button" class="mpv-mini-btn" onclick="document.getElementById(\'mpmDate\').value=\'' + getLocalTodayStr() + '\';document.getElementById(\'mpmStatus\').value=\'active\';window.__mpvApi.saveCurrent();">→今天</button>' +
+                '<button type="button" class="mpv-mini-btn" onclick="document.getElementById(\'mpmDate\').value=\'' + addDaysStr(getLocalTodayStr(), 1) + '\';document.getElementById(\'mpmStatus\').value=\'active\';window.__mpvApi.saveCurrent();">→明天</button>'
+              : '') +
+            (vs !== 'abandoned' && existing.trackCompletion !== false ? '<button type="button" class="mpv-mini-btn giveup" onclick="document.getElementById(\'mpmStatus\').value=\'abandoned\';window.__mpvApi.saveCurrent();">放弃</button>' : '') +
+            (vs === 'done' || vs === 'abandoned' ? '<button type="button" class="mpv-mini-btn" onclick="document.getElementById(\'mpmStatus\').value=\'active\';window.__mpvApi.saveCurrent();">↺ 恢复</button>' : '');
+        } else {
+          stRow.style.display = 'none';
+          stRow.innerHTML = '';
+        }
+
+        document.getElementById('mPlanEditorModal').classList.add('show');
+      }
+
+      function closePlanModal() {
+        const m = document.getElementById('mPlanEditorModal');
+        if (m) m.classList.remove('show');
+      }
+
+      /* ---------- 云端保存与快捷进度提示 ---------- */
+      function upsertPlanLocalAndCloud(payload, onSaved) {
+        const isNew = !payload.id;
+        const tempId = isNew ? ('temp_p_' + Date.now()) : payload.id;
+        const optimistic = Object.assign({}, payload, { id: tempId });
+
+        const idx = (state.plans || []).findIndex(function(p) { return p.id === tempId; });
+        if (idx >= 0) state.plans[idx] = optimistic;
+        else state.plans.push(optimistic);
+        savePlansCache();
+        if (pvState.active) renderPlanView();
+        refreshCardOverlayPlans();
+        refreshNoteOverlayPlans();
+
+        if (navigator.onLine === false) return;
+        if (typeof google !== 'undefined' && google.script && google.script.run) {
+          google.script.run.withSuccessHandler(function(saved) {
+            if (saved && saved.id) {
+              const i2 = (state.plans || []).findIndex(function(p) { return p.id === tempId || p.id === saved.id; });
+              if (i2 >= 0) state.plans[i2] = saved;
+              else state.plans.push(saved);
+              savePlansCache();
+              if (pvState.active) renderPlanView();
+              refreshCardOverlayPlans();
+              refreshNoteOverlayPlans();
+              if (typeof onSaved === 'function') onSaved(saved);
+            }
+          }).withFailureHandler(function(err) {
+            alert('计划云端保存失败：' + (err && err.message ? err.message : err));
+          }).savePlan(payload);
+        }
+      }
+
+      function showQuickCardProgressToast(plan) {
+        const card = getCardById(plan && plan.cardId);
+        if (!card) return;
+
+        let toast = document.getElementById('mpvProgressToast');
+        if (!toast) {
+          toast = document.createElement('div');
+          toast.id = 'mpvProgressToast';
+          document.body.appendChild(toast);
+        }
+
+        let hasChecklist = false;
+        try {
+          const ck = JSON.parse(card.checklist || '[]');
+          if (Array.isArray(ck) && ck.length > 0) hasChecklist = true;
+        } catch (e) {}
+
+        if (hasChecklist) {
+          toast.innerHTML = '<span>✓ 计划完成 · 「' + pEsc(card.title) + '」' + getCardPct(card) + '%</span>' +
+            '<button type="button" style="background:#8d99f0;color:#fff;margin-left:auto;" onclick="window.__mpvApi.openCard(\'' + pEsc(card.id) + '\');document.getElementById(\'mpvProgressToast\').classList.remove(\'show\');">去勾选</button>' +
+            '<button type="button" style="background:rgba(255,255,255,0.18);color:#fff;" onclick="document.getElementById(\'mpvProgressToast\').classList.remove(\'show\');">关闭</button>';
+        } else {
+          const cur = Number(card.currentVal) || 0;
+          const tar = Number(card.targetVal) || 100;
+          const unit = card.unit || '%';
+          toast.innerHTML = '<span>✓ 更新「' + pEsc(card.title) + '」：</span>' +
+            '<input type="number" id="mpvQuickCurVal" value="' + cur + '">' +
+            '<span>/' + tar + pEsc(unit) + '</span>' +
+            '<button type="button" style="background:#56c28e;color:#fff;margin-left:auto;" onclick="window.__mpvApi.applyQuickCardVal(\'' + pEsc(card.id) + '\')">保存</button>' +
+            '<button type="button" style="background:rgba(255,255,255,0.18);color:#fff;" onclick="document.getElementById(\'mpvProgressToast\').classList.remove(\'show\');">✕</button>';
+        }
+
+        toast.classList.add('show');
+        clearTimeout(pvState.toastTimer);
+        pvState.toastTimer = setTimeout(function() { toast.classList.remove('show'); }, 9000);
+      }
+
+      /* ---------- 手机看板卡片 & 笔记抽屉内「✦ 关联计划」（24h 时间 + 隐藏错过/取消） ---------- */
+      function buildLinkedPlanChipHtml(p) {
+        const vs = getPlanVisualStatus(p);
+        const ic = vs === 'done' ? '✓' : (vs === 'pending' ? '⏳' : '✦');
+        const st24 = format24hTime(p.startTime);
+        const et24 = format24hTime(p.endTime);
+        const timePart = st24 ? (' ' + st24 + (et24 ? '–' + et24 : '')) : '';
+        return '<span class="l-chip" style="background:' + pEsc(p.color || '#f3ecfc') + ';font-variant-numeric:tabular-nums;' + (vs === 'done' ? 'text-decoration:line-through;opacity:0.78;' : '') + '" onclick="window.__mpvApi.openModal(\'' + pEsc(p.id) + '\')">' +
+          ic + ' ' + pEsc(p.date.slice(5) + timePart) + ' ' + pEsc(p.title || '无标题') + '</span>';
+      }
+
+      function refreshCardOverlayPlans() {
+        const notesGrp = document.getElementById('mcNotesGroup');
+        const cidEl = document.getElementById('mcId');
+        if (!notesGrp || !cidEl) return;
+
+        let grp = document.getElementById('mcPlansGroup');
+        if (!grp) {
+          grp = document.createElement('div');
+          grp.id = 'mcPlansGroup';
+          grp.className = 'mpm-link-section';
+          notesGrp.parentNode.insertBefore(grp, notesGrp.nextSibling);
+        }
+
+        const cid = (cidEl.value || '').trim();
+        if (!cid) { grp.style.display = 'none'; return; }
+        grp.style.display = 'block';
+
+        const card = getCardById(cid);
+        const list = (state.plans || []).filter(function(p) {
+          if (!p || p.cardId !== cid) return false;
+          const vs = getPlanVisualStatus(p);
+          return vs !== 'missed' && vs !== 'abandoned';
+        }).sort(function(a, b) {
+          return String(b.date + ' ' + (a.startTime || '')).localeCompare(String(a.date + ' ' + (b.startTime || '')));
+        });
+
+        const chips = list.length ? list.map(buildLinkedPlanChipHtml).join('') : '<span style="font-size:12px;color:#9aa0b8;">无</span>';
+
+        grp.innerHTML = '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">' +
+          '<label style="margin:0;font-size:12.5px;font-weight:700;color:#47508a;">✦ 关联计划</label>' +
+          '<button type="button" class="btn-primary" style="padding:2px 9px;font-size:11.5px;" onclick="window.__mpvApi.openModal(null, { cardId:\'' + pEsc(cid) + '\', title:\'' + pEsc(card ? card.title : '') + '\', color:\'' + pEsc((card && card.color) || '#f3ecfc') + '\' })">+ 计划</button>' +
+          '</div><div class="linked-chips">' + chips + '</div>';
+      }
+
+      function refreshNoteOverlayPlans() {
+        const subBox = document.getElementById('mnSubNotesBox');
+        const nidEl = document.getElementById('mnId');
+        if (!subBox || !nidEl) return;
+
+        let box = document.getElementById('mnPlansBox');
+        if (!box) {
+          box = document.createElement('div');
+          box.id = 'mnPlansBox';
+          box.className = 'mpm-link-section';
+          subBox.parentNode.insertBefore(box, subBox.nextSibling);
+        }
+
+        const nid = (nidEl.value || '').trim();
+        const cid = (document.getElementById('mnCardId')?.value || '').trim();
+        if (!nid) { box.style.display = 'none'; return; }
+        box.style.display = 'block';
+
+        const nTitle = (document.getElementById('mnTitle')?.value || '').trim();
+        const list = (state.plans || []).filter(function(p) {
+          if (!p || p.noteId !== nid) return false;
+          const vs = getPlanVisualStatus(p);
+          return vs !== 'missed' && vs !== 'abandoned';
+        }).sort(function(a, b) {
+          return String(b.date + ' ' + (a.startTime || '')).localeCompare(String(a.date + ' ' + (b.startTime || '')));
+        });
+
+        const chips = list.length ? list.map(buildLinkedPlanChipHtml).join('') : '<span style="font-size:12px;color:#9aa0b8;">无</span>';
+
+        box.innerHTML = '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:5px;">' +
+          '<span style="font-size:12px;font-weight:700;color:#47508a;">✦ 关联计划</span>' +
+          '<button type="button" class="btn-primary" style="padding:2px 8px;font-size:11px;" onclick="window.__mpvApi.openModal(null, { noteId:\'' + pEsc(nid) + '\', cardId:\'' + pEsc(cid) + '\', title:\'' + pEsc(nTitle) + '\' })">+ 计划</button>' +
+          '</div><div class="linked-chips">' + chips + '</div>';
+      }
+
+      /* ---------- 暴露给内联事件的 API ---------- */
+      window.__mpvApi = {
+        norm24h: function(v) { return format24hTime(v); },
+        setTimeMode: function(m) { setModalTimeMode(m); },
+        toggleAcc: function(id) {
+          const el = document.getElementById(id);
+          if (!el) return;
+          el.classList.toggle('open');
+          if (id === 'mpmSecCd' && el.classList.contains('open')) {
+            renderCountdownPickerOptions();
+            fetchUpcomingCalendar(false);
+          }
+        },
+        refreshSummaries: function() { refreshModalSummaries(); },
+        filterCountdown: function() { renderCountdownPickerOptions(); },
+        reloadCalendarEvents: function() { fetchUpcomingCalendar(true); },
+        clearCountdown: function() {
+          const t = document.getElementById('mpmCdTitle');
+          const d = document.getElementById('mpmCdDate');
+          const p = document.getElementById('mpmCdPicker');
+          if (t) t.value = '';
+          if (d) d.value = '';
+          if (p) p.value = '';
+          refreshModalSummaries();
+        },
+        showCustomCtxInput: function() {
+          const w = document.getElementById('mpmCustomCtxWrap');
+          const inp = document.getElementById('mpmCustomCtx');
+          if (w) {
+            const nextShow = w.style.display !== 'flex';
+            w.style.display = nextShow ? 'flex' : 'none';
+            if (nextShow && inp) inp.focus();
+          }
+        },
+        shiftDay: function(delta) {
+          pvState.dateStr = addDaysStr(pvState.dateStr, delta);
+          pvState.ctxFilter = '';
+          syncMiniCalIfSameMonth(pvState.dateStr);
+          renderPlanView();
+        },
+        jumpDate: function(dStr) {
+          if (!dStr) return;
+          pvState.dateStr = dStr;
+          pvState.ctxFilter = '';
+          syncMiniCalIfSameMonth(pvState.dateStr);
+          renderPlanView();
+        },
+        toggleAlert: function() {
+          pvState.alertExpanded = !pvState.alertExpanded;
+          renderPlanView();
+        },
+        setCtxFilter: function(c) {
+          pvState.ctxFilter = c || '';
+          renderPlanView();
+        },
+        onLaneClick: function(e) {
+          const rect = e.currentTarget.getBoundingClientRect();
+          const y = Math.max(0, e.clientY - rect.top);
+          const rawMin = Math.floor(((y / HOUR_PX) * 60) / 30) * 30;
+          const startTime = minToTime(rawMin);
+          const endTime = minToTime(Math.min(1439, rawMin + 60));
+          openPlanModal(null, { date: pvState.dateStr, startTime: startTime, endTime: endTime });
+        },
+        openModal: function(id, preset) { openPlanModal(id, preset); },
+        closeModal: function() { closePlanModal(); },
+        pickColor: function(c) { pickPlanColor(c); },
+        toggleCtx: function(c) {
+          const i = pvState.editingContexts.indexOf(c);
+          if (i >= 0) pvState.editingContexts.splice(i, 1);
+          else pvState.editingContexts.push(c);
+          renderModalCtxChips();
+        },
+        addCustomCtx: function() {
+          const inp = document.getElementById('mpmCustomCtx');
+          const wrap = document.getElementById('mpmCustomCtxWrap');
+          if (!inp) return;
+          const val = inp.value.trim();
+          if (!val) return;
+          if (pvState.editingContexts.indexOf(val) === -1) pvState.editingContexts.push(val);
+          inp.value = '';
+          if (wrap) wrap.style.display = 'none';
+          renderModalCtxChips();
+        },
+        onPickCountdown: function(val) {
+          if (!val) return;
+          const parts = val.split('||');
+          if (parts.length >= 2) {
+            document.getElementById('mpmCdDate').value = parts[0];
+            document.getElementById('mpmCdTitle').value = parts.slice(1).join('||');
+            refreshModalSummaries();
+          }
+        },
+        saveCurrent: function() {
+          const title = (document.getElementById('mpmTitle').value || '').trim();
+          if (!title) { alert('请填写计划标题'); return; }
+          const id = (document.getElementById('mpmId').value || '').trim();
+          const existing = id ? (state.plans || []).find(function(p) { return p.id === id; }) : null;
+          const newDate = document.getElementById('mpmDate').value || getLocalTodayStr();
+          let status = document.getElementById('mpmStatus').value || 'active';
+          if (existing && newDate !== existing.date && newDate >= getLocalTodayStr() && status === 'abandoned') {
+            status = 'active';
+          }
+          const isFlex = pvState.timeMode === 'flex';
+          const payload = {
+            id: id,
+            title: title,
+            date: newDate,
+            startTime: isFlex ? '' : format24hTime(document.getElementById('mpmStart').value),
+            endTime: isFlex ? '' : format24hTime(document.getElementById('mpmEnd').value),
+            color: pvState.editingColor || '#f3ecfc',
+            contexts: pvState.editingContexts.slice(),
+            cardId: document.getElementById('mpmCardId').value || '',
+            bookId: document.getElementById('mpmBookId').value || '',
+            noteId: document.getElementById('mpmNoteId').value || '',
+            countdownTitle: (document.getElementById('mpmCdTitle').value || '').trim(),
+            countdownDate: document.getElementById('mpmCdDate').value || '',
+            trackCompletion: document.getElementById('mpmTrack').checked,
+            status: status,
+            memo: document.getElementById('mpmMemo').value || ''
+          };
+          closePlanModal();
+          upsertPlanLocalAndCloud(payload);
+        },
+        removeCurrent: function() {
+          const id = (document.getElementById('mpmId').value || '').trim();
+          if (!id || !confirm('确定删除这条计划吗？')) return;
+          state.plans = (state.plans || []).filter(function(p) { return p.id !== id; });
+          savePlansCache();
+          closePlanModal();
+          if (pvState.active) renderPlanView();
+          refreshCardOverlayPlans();
+          refreshNoteOverlayPlans();
+          if (navigator.onLine !== false && typeof google !== 'undefined' && google.script && google.script.run) {
+            google.script.run.deletePlan(id);
+          }
+        },
+        toggleDone: function(id, checked) {
+          const p = (state.plans || []).find(function(x) { return x.id === id; });
+          if (!p) return;
+          const next = Object.assign({}, p, { status: checked ? 'done' : 'active' });
+          upsertPlanLocalAndCloud(next);
+          if (checked && p.cardId) showQuickCardProgressToast(next);
+        },
+        moveToToday: function(id) {
+          const p = (state.plans || []).find(function(x) { return x.id === id; });
+          if (!p) return;
+          const next = Object.assign({}, p, { date: getLocalTodayStr(), status: 'active' });
+          upsertPlanLocalAndCloud(next);
+        },
+        abandon: function(id) {
+          const p = (state.plans || []).find(function(x) { return x.id === id; });
+          if (!p) return;
+          const next = Object.assign({}, p, { status: 'abandoned' });
+          upsertPlanLocalAndCloud(next);
+        },
+        openCard: function(cardId) {
+          if (typeof openCardOverlay === 'function') openCardOverlay(cardId);
+          else if (typeof openCardModal === 'function') openCardModal(cardId, null, false);
+        },
+        openNote: function(noteId) {
+          if (typeof openNoteOverlay === 'function') openNoteOverlay(noteId, false, '', '');
+        },
+        applyQuickCardVal: function(cardId) {
+          const card = getCardById(cardId);
+          const inp = document.getElementById('mpvQuickCurVal');
+          if (!card || !inp) return;
+          const nextVal = Number(inp.value);
+          if (isNaN(nextVal)) return;
+          const tar = Number(card.targetVal) || 100;
+          const pct = tar > 0 ? Math.min(100, Math.max(0, Math.round((nextVal / tar) * 100))) : 0;
+          card.currentVal = nextVal;
+          card.progress = pct;
+          document.getElementById('mpvProgressToast').classList.remove('show');
+          if (typeof renderBoard === 'function') try { renderBoard(); } catch (e) {}
+          if (pvState.active) renderPlanView();
+          if (navigator.onLine !== false && typeof google !== 'undefined' && google.script && google.script.run) {
+            const payload = Object.assign({}, card, { baseUpdatedTs: card.updatedTs });
+            google.script.run.withSuccessHandler(function(saved) {
+              if (saved && saved.id && !saved.conflict) {
+                const idx = (state.cards || []).findIndex(function(x) { return x.id === saved.id; });
+                if (idx >= 0) state.cards[idx] = saved;
+                if (typeof renderBoard === 'function') try { renderBoard(); } catch (e) {}
+                if (pvState.active) renderPlanView();
+              }
+            }).saveCard(payload);
+          }
+        }
+      };
+
+      function syncMiniCalIfSameMonth(dStr) {
+        const m = String(dStr || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
+        if (!m) return;
+        const y = Number(m[1]), mo = Number(m[2]);
+        if (state.calYear === y && state.calMonth === mo && state.selectedDateKey !== dStr) {
+          state.selectedDateKey = dStr;
+          if (typeof renderCalendar === 'function') {
+            try { renderCalendar(); } catch (e) {}
+          }
+        }
+      }
+
+      /* ---------- 挂钩手机版三态切换、月历点击、卡片/笔记抽屉与同步 ---------- */
+      if (typeof window.toggleMobileCalMode === 'function') {
+        const _origToggle = window.toggleMobileCalMode;
+        const wrappedToggle = function() {
+          if (pvState.active) {
+            pvState.active = false;
+            applyMobilePlanModeVisibility();
+            if (typeof updateMobileCalModeUI === 'function') updateMobileCalModeUI();
+            return;
+          }
+          return _origToggle.apply(this, arguments);
+        };
+        try { toggleMobileCalMode = wrappedToggle; } catch (e) {}
+        window.toggleMobileCalMode = wrappedToggle;
+      }
+
+      if (typeof window.updateMobileCalModeUI === 'function') {
+        const _origModeUI = window.updateMobileCalModeUI;
+        const wrappedModeUI = function() {
+          const r = _origModeUI.apply(this, arguments);
+          if (pvState.active) {
+            if (state.selectedDateKey && /^\d{4}-\d{2}-\d{2}$/.test(state.selectedDateKey)) {
+              pvState.dateStr = state.selectedDateKey;
+            }
+            applyMobilePlanModeVisibility();
+            renderPlanView();
+          }
+          return r;
+        };
+        try { updateMobileCalModeUI = wrappedModeUI; } catch (e) {}
+        window.updateMobileCalModeUI = wrappedModeUI;
+      }
+
+      ['openCardOverlay', 'renderCardChildNotes', 'setCardEditMode'].forEach(function(fnName) {
+        if (typeof window[fnName] === 'function') {
+          const _orig = window[fnName];
+          const wrapped = function() {
+            const r = _orig.apply(this, arguments);
+            setTimeout(refreshCardOverlayPlans, 30);
+            return r;
+          };
+          try { window[fnName] = wrapped; } catch (e) {}
+        }
+      });
+
+      ['openNoteOverlay', 'setNoteEditMode'].forEach(function(fnName) {
+        if (typeof window[fnName] === 'function') {
+          const _orig = window[fnName];
+          const wrapped = function() {
+            const r = _orig.apply(this, arguments);
+            setTimeout(refreshNoteOverlayPlans, 30);
+            return r;
+          };
+          try { window[fnName] = wrapped; } catch (e) {}
+        }
+      });
+
+      if (typeof window.loadAll === 'function') {
+        const _origLoad = window.loadAll;
+        const wrappedLoad = function() {
+          const r = _origLoad.apply(this, arguments);
+          fetchPlansFromCloud();
+          fetchUpcomingCalendar(true);
+          return r;
+        };
+        try { loadAll = wrappedLoad; } catch (e) {}
+        window.loadAll = wrappedLoad;
+      }
+
+      mountMobilePlanUI();
+      fetchPlansFromCloud();
+    })();
   </script>
 </body>
 </html>
