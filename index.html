@@ -9724,6 +9724,72 @@
         if (!id) return null;
         return (state.notes || []).find(function(n) { return String(n.id).trim() === String(id).trim(); }) || null;
       }
+      function resolvePlanProgressTarget(p) {
+        if (!p) return null;
+        const src = String(p.progressSource || '').trim();
+        if (src === 'none') return null;
+        if (src.indexOf('card:') === 0) {
+          const c = getCardById(src.slice(5));
+          return c ? { type: 'card', item: c, isCustom: String(c.id).trim() !== String(p.cardId || '').trim() } : null;
+        }
+        if (src.indexOf('book:') === 0) {
+          const b = getBookById(src.slice(5));
+          return b ? { type: 'book', item: b, isCustom: String(b.id || b.bookId || '').trim() !== String(p.bookId || '').trim() } : null;
+        }
+        const card = getCardById(p.cardId);
+        if (card) return { type: 'card', item: card, isCustom: false };
+        const book = getBookById(p.bookId);
+        if (book) return { type: 'book', item: book, isCustom: false };
+        return null;
+      }
+
+      function populateProgressSourceOptions(selVal, linkedCardId, linkedBookId) {
+        const psSel = document.getElementById('mpmProgressSource');
+        if (!psSel) return;
+        const cid = String(linkedCardId || '').trim();
+        const bid = String(linkedBookId || '').trim();
+        const linkedCard = getCardById(cid);
+        const linkedBook = getBookById(bid);
+
+        let autoDesc = '自动（跟随上方关联）';
+        if (linkedCard) autoDesc = '自动（' + (linkedCard.title || '卡片') + ' ' + getCardPct(linkedCard) + '%）';
+        else if (linkedBook) autoDesc = '自动（📖 ' + getBookLabel(linkedBook) + '）';
+
+        let html =
+          '<option value="none">🚫 不显示进度</option>' +
+          '<option value="auto">✨ ' + pEsc(autoDesc) + '</option>';
+
+        const allCards = (state.cards || []).filter(function(c) { return c && c.id; });
+        const subCards = cid ? allCards.filter(function(c) { return String(c.parentId || '').trim() === cid; }) : [];
+        if (subCards.length) {
+          html += '<optgroup label="↳ 当前大卡的子卡片">' + subCards.map(function(c) {
+            return '<option value="card:' + pEsc(c.id) + '">↳ ' + pEsc((c.title || '无标题') + ' (' + getCardPct(c) + '%)') + '</option>';
+          }).join('') + '</optgroup>';
+        }
+
+        const books = (state.books || []).filter(function(b) { return b && (b.id || b.bookId); });
+        if (books.length) {
+          html += '<optgroup label="📖 书本阅读进度">' + books.map(function(b) {
+            const id = b.id || b.bookId;
+            return '<option value="book:' + pEsc(id) + '">📖 ' + pEsc(getBookLabel(b)) + '</option>';
+          }).join('') + '</optgroup>';
+        }
+
+        const subIds = {};
+        subCards.forEach(function(c) { subIds[String(c.id).trim()] = true; });
+        const otherCards = allCards.filter(function(c) { return !subIds[String(c.id).trim()]; });
+        if (otherCards.length) {
+          html += '<optgroup label="🗂️ 指定其他卡片进度">' + otherCards.map(function(c) {
+            const prefix = c.parentId ? '↳ ' : '';
+            return '<option value="card:' + pEsc(c.id) + '">' + pEsc(prefix + (c.title || '无标题') + ' (' + getCardPct(c) + '%)') + '</option>';
+          }).join('') + '</optgroup>';
+        }
+
+        psSel.innerHTML = html;
+        const want = selVal || 'auto';
+        psSel.value = want;
+        if (psSel.value !== want) psSel.value = 'none';
+      }
       function formatCountdownBadge(title, dateStr) {
         if (!dateStr) return '';
         const d = parseLocalDate(dateStr);
@@ -9858,23 +9924,28 @@
 
         const card = getCardById(p.cardId);
         const book = getBookById(p.bookId);
+        const progTarget = resolvePlanProgressTarget(p);
         let progHtml = '';
-        if (card) {
-          const pct = getCardPct(card);
-          const hasUnit = card.unit && card.unit !== '%' && Number(card.targetVal) > 0;
-          const progTxt = hasUnit
-            ? (pct + '% · ' + (Number(card.currentVal) || 0) + '/' + Number(card.targetVal) + card.unit)
-            : (pct + '%');
-          progHtml = '<div class="mpv-p-prog" onclick="event.stopPropagation();window.__mpvApi.openCard(\'' + pEsc(card.id) + '\')">' +
+        if (progTarget && progTarget.type === 'card') {
+          const tCard = progTarget.item;
+          const pct = getCardPct(tCard);
+          const hasUnit = tCard.unit && tCard.unit !== '%' && Number(tCard.targetVal) > 0;
+          const customPrefix = progTarget.isCustom ? (((tCard.title || '').slice(0, 6)) + ' · ') : '';
+          const progTxt = customPrefix + (hasUnit
+            ? (pct + '% · ' + (Number(tCard.currentVal) || 0) + '/' + Number(tCard.targetVal) + tCard.unit)
+            : (pct + '%'));
+          progHtml = '<div class="mpv-p-prog" onclick="event.stopPropagation();window.__mpvApi.openCard(\'' + pEsc(tCard.id) + '\')">' +
             '<div class="mpv-p-prog-track"><div class="mpv-p-prog-fill" style="width:' + pct + '%;"></div></div>' +
             '<span class="mpv-p-prog-txt">' + pEsc(progTxt) + '</span>' +
           '</div>';
-        } else if (book) {
-          const bp = getBookPct(book);
+        } else if (progTarget && progTarget.type === 'book') {
+          const tBook = progTarget.item;
+          const bp = getBookPct(tBook);
           if (bp !== null) {
+            const bPrefix = progTarget.isCustom ? (((tBook.title || tBook.name || '').slice(0, 6)) + ' ') : '';
             progHtml = '<div class="mpv-p-prog">' +
               '<div class="mpv-p-prog-track"><div class="mpv-p-prog-fill" style="width:' + bp + '%;"></div></div>' +
-              '<span class="mpv-p-prog-txt">📖 ' + bp + '%</span>' +
+              '<span class="mpv-p-prog-txt">📖 ' + pEsc(bPrefix) + bp + '%</span>' +
             '</div>';
           }
         }
@@ -10164,8 +10235,12 @@
               '</div>' +
 
               '<div class="mpm-fg">' +
-                '<div class="mpm-fg-lbl"><span>🗂️ 关联卡片</span><span style="font-weight:500;color:#8b92b5;">自动同步进度</span></div>' +
-                '<select id="mpmCardId" class="mpm-inp"></select>' +
+                '<div class="mpm-fg-lbl"><span>🗂️ 关联卡片</span></div>' +
+                '<select id="mpmCardId" class="mpm-inp" onchange="window.__mpvApi.onCardOrBookChange()"></select>' +
+              '</div>' +
+              '<div class="mpm-fg">' +
+                '<div class="mpm-fg-lbl"><span>📊 显示进度</span><span style="font-weight:500;color:#8b92b5;">可关闭或指定子卡/书本</span></div>' +
+                '<select id="mpmProgressSource" class="mpm-inp"></select>' +
               '</div>' +
 
               '<div class="mpm-acc" id="mpmSecMore">' +
@@ -10175,7 +10250,7 @@
                 '</div>' +
                 '<div class="mpm-acc-body">' +
                   '<div class="mpm-fg"><div class="mpm-fg-lbl">📄 关联笔记</div><select id="mpmNoteId" class="mpm-inp" onchange="window.__mpvApi.refreshSummaries()"></select></div>' +
-                  '<div class="mpm-fg" id="mpmBookWrap"><div class="mpm-fg-lbl">📖 关联书本</div><select id="mpmBookId" class="mpm-inp" onchange="window.__mpvApi.refreshSummaries()"></select></div>' +
+                  '<div class="mpm-fg" id="mpmBookWrap"><div class="mpm-fg-lbl">📖 关联书本</div><select id="mpmBookId" class="mpm-inp" onchange="window.__mpvApi.refreshSummaries();window.__mpvApi.onCardOrBookChange()"></select></div>' +
                 '</div>' +
               '</div>' +
 
@@ -10439,6 +10514,13 @@
         const selNote = existing ? existing.noteId : (preset.noteId || '');
         const selBook = existing ? existing.bookId : (preset.bookId || '');
         populateModalDropdowns(selCard, selNote, selBook);
+        const hasSubCards = !!(selCard && (state.cards || []).some(function(c) {
+          return c && String(c.parentId || '').trim() === String(selCard).trim();
+        }));
+        const initProgSrc = existing
+          ? (existing.progressSource || (existing.cardId || existing.bookId ? 'auto' : 'none'))
+          : (hasSubCards ? 'none' : 'auto');
+        populateProgressSourceOptions(initProgSrc, selCard, selBook);
 
         document.getElementById('mpmSecMore').classList.toggle('open', !!(selNote || selBook));
         document.getElementById('mpmSecCd').classList.toggle('open', !!(existing && existing.countdownDate));
@@ -10507,7 +10589,8 @@
       }
 
       function showQuickCardProgressToast(plan) {
-        const card = getCardById(plan && plan.cardId);
+        const progTarget = resolvePlanProgressTarget(plan);
+      const card = (progTarget && progTarget.type === 'card') ? progTarget.item : null;
         if (!card) return;
 
         let toast = document.getElementById('mpvProgressToast');
@@ -10625,6 +10708,12 @@
 
       /* ---------- 暴露给内联事件的 API ---------- */
       window.__mpvApi = {
+        onCardOrBookChange: function() {
+        const cid = document.getElementById('mpmCardId')?.value || '';
+        const bid = document.getElementById('mpmBookId')?.value || '';
+        const cur = document.getElementById('mpmProgressSource')?.value || 'auto';
+        populateProgressSourceOptions(cur, cid, bid);
+      },
         norm24h: function(v) { return format24hTime(v); },
         setTimeMode: function(m) { setModalTimeMode(m); },
         toggleAcc: function(id) {
@@ -10740,6 +10829,7 @@
             countdownTitle: (document.getElementById('mpmCdTitle').value || '').trim(),
             countdownDate: document.getElementById('mpmCdDate').value || '',
             trackCompletion: document.getElementById('mpmTrack').checked,
+            progressSource: document.getElementById('mpmProgressSource')?.value || 'auto',
             status: status,
             memo: document.getElementById('mpmMemo').value || ''
           };
@@ -10764,7 +10854,7 @@
           if (!p) return;
           const next = Object.assign({}, p, { status: checked ? 'done' : 'active' });
           upsertPlanLocalAndCloud(next);
-          if (checked && p.cardId) showQuickCardProgressToast(next);
+          if (checked) showQuickCardProgressToast(next);
         },
         moveToToday: function(id) {
           const p = (state.plans || []).find(function(x) { return x.id === id; });
