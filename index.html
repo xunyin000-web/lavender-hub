@@ -9437,20 +9437,23 @@
         /* 手机版底部弹出计划编辑器 */
         #mPlanEditorModal {
           position: fixed; inset: 0; background: rgba(34,38,68,0.44); backdrop-filter: blur(2px);
-          z-index: 9999; display: none; align-items: flex-end; justify-content: center;
+          z-index: 2147483640 !important; display: none; align-items: flex-end; justify-content: center;
         }
         #mPlanEditorModal.show { display: flex; }
         .mpm-box {
-          width: 100%; max-width: 520px; max-height: 90dvh; overflow-y: auto; background: #fff;
+          width: 100%; max-width: 520px; max-height: 88dvh; overflow: hidden; background: #fff;
           border-radius: 18px 18px 0 0; box-shadow: 0 -10px 36px rgba(34,39,79,0.26);
-          display: flex; flex-direction: column; -webkit-overflow-scrolling: touch;
+          display: flex; flex-direction: column;
         }
         .mpm-head {
           display: flex; align-items: center; justify-content: space-between; padding: 12px 16px 10px;
-          background: #fff; border-bottom: 1px solid #eff1fa; position: sticky; top: 0; z-index: 3;
+          background: #fff; border-bottom: 1px solid #eff1fa; flex-shrink: 0;
         }
         .mpm-head h3 { margin: 0; font-size: 15px; color: #343b70; font-weight: 700; }
-        .mpm-body { padding: 12px 15px 14px; display: flex; flex-direction: column; gap: 11px; font-size: 13px; }
+        .mpm-body {
+          padding: 12px 15px 14px; display: flex; flex-direction: column; gap: 11px; font-size: 13px;
+          flex: 1; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch;
+        }
         .mpm-title-inp {
           width: 100%; box-sizing: border-box; padding: 10px 12px; font-size: 15px; font-weight: 700;
           color: #23284b; border: 1.5px solid #dde1f5; border-radius: 11px; background: #fcfcff; outline: none;
@@ -10105,7 +10108,10 @@
           '<div class="mpm-box" onclick="event.stopPropagation()">' +
             '<div class="mpm-head">' +
               '<h3 id="mpmModalTitle">✦ 新建计划</h3>' +
-              '<button type="button" class="btn-ghost" style="padding:3px 9px;" onclick="window.__mpvApi.closeModal()">✕</button>' +
+              '<div style="display:flex;gap:6px;align-items:center;">' +
+                '<button type="button" class="btn-primary" style="padding:4px 11px;font-size:12px;" onclick="window.__mpvApi.saveCurrent()">💾 保存</button>' +
+                '<button type="button" class="btn-ghost" style="padding:3px 9px;" onclick="window.__mpvApi.closeModal()">✕</button>' +
+              '</div>' +
             '</div>' +
             '<div class="mpm-body">' +
               '<input type="hidden" id="mpmId">' +
