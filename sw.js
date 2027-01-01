@@ -1,4 +1,4 @@
-const CACHE_NAME = 'lavender-pwa-v57';
+const CACHE_NAME = 'lavender-pwa-v58';
 const CORE_ASSETS = ['./', './index.html', './manifest.json'];
 
 // 1. 安装时逐个缓存核心文件，单个失败不影响整套离线能力
