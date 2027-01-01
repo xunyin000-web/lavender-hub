@@ -10365,7 +10365,7 @@
       if (!p || isSystemConfigPlan(p) || isTemplatePlan(p) || !fn(p)) return false;
       if (isBacklogPlan(p) || p.status === 'series') return true;
       if (isSeriesMaster(p) || isSeriesInstance(p)) return false;
-      const v = getPlanVisualStatus(p); return v !== 'missed' && v !== 'abandoned' && v !== 'skipped';
+      const v = getPlanVisualStatus(p); return v !== 'done' && v !== 'missed' && v !== 'abandoned' && v !== 'skipped';
     }).sort(function(a, b) {
       const r = function(x) { return isBacklogPlan(x) ? 0 : (x.status === 'series' ? 1 : 2); };
       return r(a) - r(b) || String((b.date || '') + ' ' + (b.startTime || '')).localeCompare(String((a.date || '') + ' ' + (a.startTime || '')));
@@ -10562,6 +10562,490 @@
   mountMobilePlanUI();
   fetchPlansFromCloud();
 })();
+/* ========== 手机版综合修复补丁（稳定便签排序 + 减少冲突备份 + 隐藏已完成关联计划） ========== */
+(function applyMobileStabilityPatch() {
+  // 1. 隐藏卡片与笔记内已完成（带删除线）的关联计划
+  if (!document.getElementById('hideDoneLinkedPlanStyleM')) {
+    const st = document.createElement('style');
+    st.id = 'hideDoneLinkedPlanStyleM';
+    st.textContent =
+      '#mcPlansGroup .l-chip[style*="line-through"], #mnPlansBox .l-chip[style*="line-through"] { display: none !important; }';
+    document.head.appendChild(st);
+  }
+  function checkEmptyPlanChipsM(rootId) {
+    const root = document.getElementById(rootId);
+    if (!root) return;
+    const box = root.querySelector('.linked-chips');
+    if (!box) return;
+    const chips = Array.from(box.querySelectorAll('.l-chip'));
+    const visible = chips.filter(function(el) { return (el.getAttribute('style') || '').indexOf('line-through') === -1; });
+    const oldTip = box.querySelector('.mpv-hidden-empty');
+    if (chips.length > 0 && visible.length === 0) {
+      if (!oldTip) {
+        const sp = document.createElement('span');
+        sp.className = 'mpv-hidden-empty';
+        sp.style.cssText = 'font-size:12px;color:#9aa0b8;';
+        sp.textContent = '无';
+        box.appendChild(sp);
+      }
+    } else if (oldTip) oldTip.remove();
+  }
+  new MutationObserver(function() {
+    checkEmptyPlanChipsM('mcPlansGroup');
+    checkEmptyPlanChipsM('mnPlansBox');
+  }).observe(document.body, { childList: true, subtree: true });
+
+  // 2. 减少手机端多余冲突备份（云端已包含本地内容则跳过 + 10 分钟去重）
+  const _origSaveBkM = typeof window.saveConflictBackupM === 'function' ? window.saveConflictBackupM : null;
+  function smartSaveConflictBackupM(kind, payload) {
+    if (!payload) return;
+    const norm = function(s) { return String(s || '').replace(/\r\n/g, '\n').replace(/[ \t]+\n/g, '\n').trim(); };
+    const localN = norm(kind === 'note' ? payload.content : payload.note);
+    if (!localN) return;
+    const serverRec = typeof getServerRecM === 'function' ? getServerRecM(kind, payload.id) : null;
+    const cloudN = serverRec ? norm(kind === 'note' ? serverRec.content : serverRec.note) : '';
+    if (cloudN && cloudN.indexOf(localN) >= 0) return; // 云端已包含本地全部内容，无需备份
+    try {
+      const arr = JSON.parse(localStorage.getItem('lavender_conflict_backups_v1') || '[]');
+      const dup = arr.some(function(x) { return x && (Date.now() - (x.ts || 0) < 600000) && norm(x.content) === localN; });
+      if (dup) return;
+    } catch (e) {}
+    if (_origSaveBkM) _origSaveBkM(kind, payload);
+  }
+  window.saveConflictBackupM = smartSaveConflictBackupM;
+  try { saveConflictBackupM = smartSaveConflictBackupM; } catch (e) {}
+
+  // 3. 手机端便签排序与电脑端 100% 同步锁定（置顶 → 冲突备份沉底 → 云端顺序 → 创建时间）
+  function getCloudNoteOrderM() {
+    const cfg = (state.notes || []).find(function(n) { return n && n.tag === '__SYS_SHELF_ORDER__'; });
+    if (cfg && cfg.content) {
+      try {
+        const obj = JSON.parse(cfg.content);
+        if (obj && Array.isArray(obj.quick_notes_order)) return obj.quick_notes_order;
+      } catch (e) {}
+    }
+    return [];
+  }
+  function noteCreatedTsM(id) { const m = String(id || '').match(/(\d{10,})/); return m ? Number(m[1]) : 0; }
+  function sortNotesMobile(list) {
+    const order = getCloudNoteOrderM(), idxMap = {};
+    order.forEach(function(id, i) { idxMap[String(id)] = i; });
+    return list.slice().sort(function(a, b) {
+      const pa = a.pinned ? 1 : 0, pb = b.pinned ? 1 : 0;
+      if (pa !== pb) return pb - pa;
+      const ba = (a.tag === '冲突备份' && state.activeNoteTag !== '冲突备份') ? 1 : 0;
+      const bb = (b.tag === '冲突备份' && state.activeNoteTag !== '冲突备份') ? 1 : 0;
+      if (ba !== bb) return ba - bb;
+      const ia = idxMap[String(a.id)] !== undefined ? idxMap[String(a.id)] : -1;
+      const ib = idxMap[String(b.id)] !== undefined ? idxMap[String(b.id)] : -1;
+      if (ia !== -1 && ib !== -1) return ia - ib;
+      if (ia === -1 && ib !== -1) return -1;
+      if (ib === -1 && ia !== -1) return 1;
+      return noteCreatedTsM(b.id) - noteCreatedTsM(a.id);
+    });
+  }
+  function renderNotesMobileUnified() {
+    if (typeof reapplyPendingIntoStateM === 'function') reapplyPendingIntoStateM();
+    const pool = (state.notes || []).filter(function(n) {
+      return n && !!n.archived === state.showArchivedNotes && !isSysShelfCfg(n) && !isShelfOnlyNote(n) && !isSubNote(n) &&
+        !(n.tag && (n.tag.indexOf('__CARD__:') === 0 || n.tag.indexOf('__SYS_') === 0));
+    });
+    const tags = [...new Set(pool.map(function(n) { return (n.tag || '').trim(); }).filter(Boolean))];
+    const tagsEl = document.getElementById('mNoteTags'), box = document.getElementById('mNotesList');
+    if (tagsEl) {
+      tagsEl.innerHTML = tags.length
+        ? '<button class="pill-btn ' + (!state.activeNoteTag ? 'active' : '') + '" onclick="state.activeNoteTag=\'\';renderNotes();">全部</button>' +
+          tags.map(function(t) { return '<button class="pill-btn ' + (state.activeNoteTag === t ? 'active' : '') + '" onclick="state.activeNoteTag=\'' + esc(t) + '\';renderNotes();">' + esc(t) + '</button>'; }).join('')
+        : '';
+    }
+    const list = state.activeNoteTag ? pool.filter(function(n) { return (n.tag || '').trim() === state.activeNoteTag; }) : pool;
+    if (box) {
+      if (!list.length) box.innerHTML = '<div class="empty-msg">空</div>';
+      else {
+        box.innerHTML = sortNotesMobile(list).map(function(n) {
+          return '<div class="note-item" style="background:' + esc(n.color || '#ffffff') + ';" onclick="openNoteOverlay(\'' + esc(n.id) + '\', false, \'\', \'\')">' +
+            '<span class="note-title">' + (n.pinned ? '📌 ' : '') + esc(n.title || '无标题') + '</span>' +
+            (n.tag ? '<span class="note-tag">' + esc(n.tag) + '</span>' : '') + '</div>';
+        }).join('');
+      }
+    }
+    if (state.activeBoard === '笔记书架' && typeof renderBoard === 'function') renderBoard();
+  }
+  window.renderNotes = renderNotesMobileUnified;
+  try { renderNotes = renderNotesMobileUnified; } catch (e) {}
+  setTimeout(renderNotesMobileUnified, 120);
+})();
+<script>
+/* ========== 手机版：全局活动时间线（嵌入「☁ 云端」页，一键切换） ========== */
+(function setupMobileActivityTimeline() {
+  const CACHE_KEY = 'lavender_activity_log_cache_v1';
+  const MOD_META = {
+    card:  { label: '卡片', icon: '🗂️', color: '#5b68c4', bg: '#eef0fd' },
+    note:  { label: '笔记', icon: '📝', color: '#8c62d4', bg: '#f5effe' },
+    plan:  { label: '计划', icon: '✦',  color: '#6b5ce7', bg: '#f0edff' },
+    book:  { label: '书架', icon: '📖', color: '#2e8b62', bg: '#eaf6f0' },
+    cal:   { label: '日程', icon: '📅', color: '#c45b9b', bg: '#fdf0f7' },
+    task:  { label: '待办', icon: '✅', color: '#2a8f6f', bg: '#e9f7f2' },
+    drive: { label: '云端', icon: '☁️', color: '#3b82f6', bg: '#edf5ff' }
+  };
+  const ACT_META = {
+    add:      { label: '新增', icon: '✨', bg: '#eef2ff', color: '#4338ca' },
+    progress: { label: '进度', icon: '📈', bg: '#ecfdf5', color: '#047857' },
+    done:     { label: '完成', icon: '✅', bg: '#e6f7ee', color: '#1e7e50' },
+    edit:     { label: '修改', icon: '✏️', bg: '#f5f3ff', color: '#6d28d9' },
+    archive:  { label: '归档', icon: '📦', bg: '#f3f4f6', color: '#4b5563' },
+    skip:     { label: '跳过', icon: '⏭', bg: '#fef3c7', color: '#92400e' },
+    delete:   { label: '删除', icon: '🗑️', bg: '#fff1f2', color: '#be123c' }
+  };
+  const FILTER_TABS = [
+    { key: 'all',      label: '全部' },
+    { key: 'card',     label: '🗂️卡片' },
+    { key: 'note',     label: '📝笔记' },
+    { key: 'plan',     label: '✦计划' },
+    { key: 'cal_task', label: '📅日程待办' },
+    { key: 'book',     label: '📖书架' },
+    { key: 'drive',    label: '☁️云端' }
+  ];
+
+  const tlState = {
+    active: false,
+    loading: false,
+    list: [],
+    modFilter: 'all',
+    actFilter: '',
+    kw: ''
+  };
+  try {
+    const cached = JSON.parse(localStorage.getItem(CACHE_KEY) || '[]');
+    if (Array.isArray(cached)) tlState.list = cached;
+  } catch (e) {}
+
+  /* ---------- 样式注入 ---------- */
+  const oldSt = document.getElementById('activityTimelineStyleM');
+  if (oldSt) oldSt.remove();
+  const st = document.createElement('style');
+  st.id = 'activityTimelineStyleM';
+  st.textContent = `
+    #btnToggleTimelineM { padding: 3px 9px !important; font-size: 12px !important; font-weight: 600; white-space: nowrap; }
+    #btnToggleTimelineM.is-active {
+      background: linear-gradient(135deg, var(--primary, #5b68c4), #8d7ad6) !important;
+      color: #fff !important; border-color: transparent !important; font-weight: 700;
+    }
+    #btnRefreshTimelineM { padding: 3px 8px !important; font-size: 12px !important; display: none; }
+    #page-drive.atl-mode-active #mOfflineBox { display: none !important; }
+    #page-drive.atl-mode-active .m-drive-only-part { display: none !important; }
+    #page-drive.atl-mode-active #mActivityTimelineWrap { display: block !important; }
+    #page-drive.atl-mode-active #btnRefreshTimelineM { display: inline-flex !important; }
+    #page-drive { padding-bottom: calc(var(--m-nav-h, 58px) + 32px) !important; }
+
+    #mActivityTimelineWrap { display: none; }
+    .matl-tools { display: flex; flex-direction: column; gap: 7px; margin-bottom: 10px; }
+    .matl-tabs { display: flex; gap: 5px; overflow-x: auto; padding-bottom: 2px; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+    .matl-tabs::-webkit-scrollbar { display: none; }
+    .matl-tab {
+      border: 1px solid #dce0f4; background: #fff; color: #525b88; border-radius: 99px;
+      padding: 4px 10px; font-size: 12px; font-weight: 600; white-space: nowrap; flex-shrink: 0;
+    }
+    .matl-tab.active { background: #5f6cc9; color: #fff; border-color: #5f6cc9; }
+    .matl-search-row { display: flex; gap: 6px; align-items: center; }
+    .matl-search-inp {
+      flex: 1; min-width: 0; padding: 7px 9px; border: 1px solid #d9def3;
+      border-radius: 9px; font-size: 13px; background: #fff; outline: none;
+    }
+    .matl-act-sel {
+      padding: 6px 6px; border: 1px solid #d9def3; border-radius: 9px;
+      font-size: 12px; background: #fff; color: #47508a; max-width: 86px; flex-shrink: 0;
+    }
+    .matl-day-group { margin-bottom: 12px; }
+    .matl-day-hd {
+      display: flex; align-items: center; justify-content: space-between;
+      font-size: 12px; font-weight: 700; color: #47508a; padding: 3px 2px 5px;
+      border-bottom: 1px dashed #e3e6f6; margin-bottom: 8px;
+    }
+    .matl-day-cnt { font-size: 10.5px; color: #7e85ab; background: #f2f3fc; padding: 1px 7px; border-radius: 99px; }
+    .matl-list {
+      position: relative; margin-left: 7px; padding-left: 12px;
+      border-left: 2px solid #e4e7f7; display: flex; flex-direction: column; gap: 8px;
+    }
+    .matl-item {
+      position: relative; padding: 8px 10px; border-radius: 10px; background: #fcfcff;
+      border: 1px solid #e7eaf7;
+    }
+    .matl-item.is-deleted { opacity: 0.62; }
+    .matl-dot {
+      position: absolute; left: -18px; top: 12px; width: 10px; height: 10px;
+      border-radius: 50%; border: 2px solid #fff; box-shadow: 0 0 0 1px rgba(91,104,196,0.28);
+    }
+    .matl-row-top { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; margin-bottom: 3px; }
+    .matl-time { font-size: 11.5px; font-weight: 700; color: #5a6294; font-variant-numeric: tabular-nums; }
+    .matl-pill {
+      font-size: 10.5px; font-weight: 700; padding: 1px 6px; border-radius: 99px; line-height: 16px; white-space: nowrap;
+    }
+    .matl-title {
+      font-size: 13.5px; font-weight: 700; color: #262b4d; line-height: 1.38;
+      word-break: break-word; overflow-wrap: anywhere;
+    }
+    .matl-detail { font-size: 11.5px; color: #676e94; margin-top: 3px; line-height: 1.4; word-break: break-word; }
+    .matl-empty { text-align: center; padding: 28px 12px; font-size: 12.5px; color: #8c93b5; line-height: 1.7; }
+  `;
+  document.head.appendChild(st);
+
+  /* ---------- 工具函数 ---------- */
+  function aEsc(s) {
+    return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  }
+  function fmtYmd(d) {
+    return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2);
+  }
+  function formatDayLabel(dateStr) {
+    const now = new Date();
+    const today = fmtYmd(now);
+    const yest = fmtYmd(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1));
+    const m = String(dateStr || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (!m) return dateStr || '未知日期';
+    const dObj = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+    const dow = '周' + '日一二三四五六'[dObj.getDay()];
+    const md = m[2] + '-' + m[3];
+    if (dateStr === today) return '今天 · ' + md + ' ' + dow;
+    if (dateStr === yest) return '昨天 · ' + md + ' ' + dow;
+    return dateStr + ' ' + dow;
+  }
+  function toastM(msg) {
+    if (typeof showLavToastM === 'function') showLavToastM(msg, false);
+    else alert(msg);
+  }
+
+  /* ---------- 挂载到「☁ 云端」页 ---------- */
+  function mountMobileTimeline() {
+    const drivePage = document.getElementById('page-drive');
+    const driveTree = document.getElementById('mDriveTree');
+    if (!drivePage || !driveTree) return;
+    const driveBox = driveTree.closest('.m-box');
+    if (!driveBox) return;
+
+    // 标记原云端搜索栏与目录区域，切时间线时隐藏，切回云端时原样恢复
+    if (!document.getElementById('mDriveTimelineHead')) {
+      Array.from(driveBox.children).forEach(function(ch) {
+        ch.classList.add('m-drive-only-part');
+      });
+      const head = document.createElement('div');
+      head.id = 'mDriveTimelineHead';
+      head.className = 'm-box-head';
+      head.innerHTML =
+        '<span class="m-box-title" id="mDriveHeadTitle">☁ 云端</span>' +
+        '<div style="display:flex;gap:5px;align-items:center;">' +
+          '<button type="button" id="btnRefreshTimelineM" class="btn-ghost" title="刷新时间线" onclick="window.__atlM.refresh()">↻</button>' +
+          '<button type="button" id="btnToggleTimelineM" class="btn-ghost" onclick="window.__atlM.toggle()">🕒 时间线</button>' +
+        '</div>';
+      driveBox.insertBefore(head, driveBox.firstChild);
+    }
+
+    if (!document.getElementById('mActivityTimelineWrap')) {
+      const wrap = document.createElement('div');
+      wrap.id = 'mActivityTimelineWrap';
+      wrap.innerHTML =
+        '<div class="matl-tools">' +
+          '<div class="matl-tabs" id="matlTabs"></div>' +
+          '<div class="matl-search-row">' +
+            '<input type="text" id="matlSearch" class="matl-search-inp" placeholder="🔍 搜标题、分类、进度..." oninput="window.__atlM.setKw(this.value)">' +
+            '<select id="matlActSel" class="matl-act-sel" onchange="window.__atlM.setAct(this.value)">' +
+              '<option value="">全动作</option>' +
+              '<option value="add">✨ 新增</option>' +
+              '<option value="progress">📈 进度</option>' +
+              '<option value="done">✅ 完成</option>' +
+              '<option value="edit">✏️ 修改</option>' +
+              '<option value="archive">📦 归档</option>' +
+              '<option value="skip">⏭ 跳过</option>' +
+              '<option value="delete">🗑️ 删除</option>' +
+            '</select>' +
+          '</div>' +
+        '</div>' +
+        '<div id="matlBody"></div>';
+      driveBox.appendChild(wrap);
+    }
+  }
+
+  function toggleMobileTimeline(force) {
+    mountMobileTimeline();
+    tlState.active = (typeof force === 'boolean') ? force : !tlState.active;
+    const drivePage = document.getElementById('page-drive');
+    const titleEl = document.getElementById('mDriveHeadTitle');
+    const btn = document.getElementById('btnToggleTimelineM');
+    if (drivePage) drivePage.classList.toggle('atl-mode-active', tlState.active);
+    if (btn) {
+      btn.classList.toggle('is-active', tlState.active);
+      btn.textContent = tlState.active ? '☁ 云端' : '🕒 时间线';
+    }
+    if (titleEl) titleEl.textContent = tlState.active ? '🕒 时间线' : '☁ 云端';
+    if (tlState.active) {
+      renderMobileTimeline();
+      fetchMobileTimeline(true);
+    }
+  }
+
+  function fetchMobileTimeline(silent) {
+    if (navigator.onLine === false) {
+      if (!silent) toastM('📴 当前离线，显示上次缓存的时间线');
+      return;
+    }
+    if (typeof google === 'undefined' || !google.script || !google.script.run) return;
+    tlState.loading = true;
+    if (!silent && tlState.active) renderMobileTimeline();
+    google.script.run
+      .withSuccessHandler(function(list) {
+        tlState.loading = false;
+        if (Array.isArray(list)) {
+          tlState.list = list;
+          try { localStorage.setItem(CACHE_KEY, JSON.stringify(list.slice(0, 200))); } catch (e) {}
+        }
+        if (tlState.active) renderMobileTimeline();
+      })
+      .withFailureHandler(function() {
+        tlState.loading = false;
+        if (tlState.active) renderMobileTimeline();
+      })
+      .getActivityLog(250);
+  }
+
+  function renderMobileTimeline() {
+    const tabsEl = document.getElementById('matlTabs');
+    const bodyEl = document.getElementById('matlBody');
+    if (!tabsEl || !bodyEl) return;
+
+    tabsEl.innerHTML = FILTER_TABS.map(function(t) {
+      return '<button type="button" class="matl-tab ' + (tlState.modFilter === t.key ? 'active' : '') + '" onclick="window.__atlM.setMod(\'' + t.key + '\')">' + t.label + '</button>';
+    }).join('');
+
+    const kw = (tlState.kw || '').trim().toLowerCase();
+    const filtered = (tlState.list || []).filter(function(it) {
+      if (!it) return false;
+      if (tlState.modFilter !== 'all') {
+        if (tlState.modFilter === 'cal_task') {
+          if (it.module !== 'cal' && it.module !== 'task') return false;
+        } else if (it.module !== tlState.modFilter) return false;
+      }
+      if (tlState.actFilter && it.action !== tlState.actFilter) return false;
+      if (kw) {
+        const hay = (it.title + ' ' + it.detail + ' ' + it.dateStr + ' ' + it.timeStr).toLowerCase();
+        if (hay.indexOf(kw) === -1) return false;
+      }
+      return true;
+    });
+
+    if (!filtered.length) {
+      bodyEl.innerHTML = '<div class="matl-empty">' +
+        (tlState.loading ? '⏳ 正在读取时间线...' : '🕒 暂无匹配记录<br><small>电脑与手机的每次新增、修改、进度更新和完成都会自动汇总到这里</small>') +
+        '</div>';
+      return;
+    }
+
+    const groups = [];
+    const groupMap = {};
+    filtered.forEach(function(it) {
+      const d = it.dateStr || '未知日期';
+      if (!groupMap[d]) { groupMap[d] = { date: d, items: [] }; groups.push(groupMap[d]); }
+      groupMap[d].items.push(it);
+    });
+
+    bodyEl.innerHTML = groups.map(function(g) {
+      const itemsHtml = g.items.map(function(it) {
+        const mm = MOD_META[it.module] || { label: '记录', icon: '•', color: '#7b84b8', bg: '#f2f3fa' };
+        const am = ACT_META[it.action] || { label: it.action || '操作', icon: '•', bg: '#f2f3fa', color: '#4f5788' };
+        const meta = it.meta || {};
+        const timeRange = (meta.startTime && meta.startTime !== it.timeStr)
+          ? (meta.startTime + '–' + it.timeStr)
+          : (it.timeStr || '--:--');
+        return '<div class="matl-item ' + (it.action === 'delete' ? 'is-deleted' : '') + '" onclick="window.__atlM.openItem(\'' + aEsc(it.id) + '\')">' +
+          '<span class="matl-dot" style="background:' + mm.color + ';"></span>' +
+          '<div class="matl-row-top">' +
+            '<span class="matl-time">' + aEsc(timeRange) + '</span>' +
+            '<span class="matl-pill" style="background:' + am.bg + ';color:' + am.color + ';">' + am.icon + ' ' + am.label + '</span>' +
+            '<span class="matl-pill" style="background:' + mm.bg + ';color:' + mm.color + ';">' + mm.icon + ' ' + mm.label + '</span>' +
+          '</div>' +
+          '<div class="matl-title">' + aEsc(it.title || '未命名') + '</div>' +
+          (it.detail ? '<div class="matl-detail">' + aEsc(it.detail) + '</div>' : '') +
+        '</div>';
+      }).join('');
+      return '<div class="matl-day-group">' +
+        '<div class="matl-day-hd"><span>' + aEsc(formatDayLabel(g.date)) + '</span><span class="matl-day-cnt">' + g.items.length + ' 条</span></div>' +
+        '<div class="matl-list">' + itemsHtml + '</div>' +
+      '</div>';
+    }).join('');
+  }
+
+  function openMobileTimelineItem(logId) {
+    const it = (tlState.list || []).find(function(x) { return x && x.id === logId; });
+    if (!it) return;
+    if (it.action === 'delete') { toastM('该条目已被删除，仅保留历史记录'); return; }
+    const tid = String(it.targetId || '').trim();
+    const meta = it.meta || {};
+    if (it.module === 'card' && tid && typeof openCardOverlay === 'function') {
+      if ((state.cards || []).some(function(c) { return String(c.id).trim() === tid; })) openCardOverlay(tid, null, false);
+      else toastM('未在当前看板找到该卡片（可能已删除）');
+    } else if (it.module === 'note' && tid && typeof openNoteOverlay === 'function') {
+      const n = (state.notes || []).find(function(x) { return String(x.id).trim() === tid; });
+      if (n) {
+        let cid = meta.cardId || '';
+        let pnid = meta.parentNoteId || '';
+        if (!cid && n.tag && n.tag.indexOf('__CARD__:') === 0) cid = n.tag.slice(9).split('::')[0];
+        if (!pnid && n.tag && n.tag.indexOf('__SUBNOTE__:') === 0) pnid = n.tag.slice(12).trim();
+        openNoteOverlay(n.id, false, cid, pnid);
+      } else toastM('未找到该笔记（可能已删除）');
+    } else if (it.module === 'plan') {
+      const p = (state.plans || []).find(function(x) { return String(x.id).trim() === tid; });
+      if (p && window.__mpvApi && typeof window.__mpvApi.openModal === 'function') {
+        window.__mpvApi.openModal(p.id);
+      } else if (meta.date && window.__mpvApi && typeof window.__mpvApi.jumpDateAndCloseOverview === 'function') {
+        const calNavBtn = document.querySelector('.m-bottom-nav .m-nav-btn');
+        if (typeof switchNav === 'function' && calNavBtn) switchNav('cal', calNavBtn);
+        window.__mpvApi.jumpDateAndCloseOverview(meta.date);
+      }
+    } else if (it.module === 'book' && tid && typeof openMobileEditBook === 'function') {
+      if ((state.books || []).some(function(b) { return String(b.id).trim() === tid; })) openMobileEditBook(tid);
+    } else if (it.module === 'cal' && tid && typeof openEventOverlay === 'function') {
+      if ((state.calendar || []).some(function(e) { return String(e.id).trim() === tid; })) openEventOverlay(tid);
+      else toastM('请先在日程页切换到对应月份查看');
+    } else if (it.module === 'task' && tid && typeof openTaskOverlay === 'function') {
+      openTaskOverlay(tid, meta.listId || '');
+    } else if (it.module === 'drive' && meta.url) {
+      window.open(meta.url, '_blank');
+    }
+  }
+
+  window.__atlM = {
+    toggle: toggleMobileTimeline,
+    setMod: function(k) { tlState.modFilter = k || 'all'; renderMobileTimeline(); },
+    setAct: function(v) { tlState.actFilter = v || ''; renderMobileTimeline(); },
+    setKw: function(v) { tlState.kw = v || ''; renderMobileTimeline(); },
+    openItem: openMobileTimelineItem,
+    refresh: function() { fetchMobileTimeline(false); }
+  };
+
+  if (typeof window.loadAll === 'function') {
+    const _origLoadM = window.loadAll;
+    const wrappedM = function() {
+      const r = _origLoadM.apply(this, arguments);
+      if (tlState.active) fetchMobileTimeline(true);
+      return r;
+    };
+    try { loadAll = wrappedM; } catch (e) {}
+    window.loadAll = wrappedM;
+  }
+
+  if (typeof window.switchNav === 'function') {
+    const _origSwitchM = window.switchNav;
+    const wrappedNav = function(page) {
+      const r = _origSwitchM.apply(this, arguments);
+      if (page === 'drive' && tlState.active) fetchMobileTimeline(true);
+      return r;
+    };
+    try { switchNav = wrappedNav; } catch (e) {}
+    window.switchNav = wrappedNav;
+  }
+
+  mountMobileTimeline();
+})();
+</script>
   </script>
 </body>
 </html>
