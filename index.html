@@ -11048,5 +11048,1223 @@
 })();
 </script>
   </script>
+  <script>
+/* ========== 手机版：统一流式混排编辑器 V5（触屏上下文条 + 匀称留白 + 智能贴表 + 待办局部沉底 + 去空行 + 贴图上云） ========== */
+(function setupMobileCleanRichEditor() {
+  /* ---------- 1. 统一样式 ---------- */
+  const oldSt = document.getElementById('lavRichUpgradeStyleM');
+  if (oldSt) oldSt.remove();
+  const st = document.createElement('style');
+  st.id = 'lavRichUpgradeStyleM';
+  st.textContent = `
+    /* 收掉旧版整篇模式切换按钮、论文按钮与冗余插图行 */
+    .seq-style-btn,
+    .mode-bar .mode-chip:not([onclick*="export"]),
+    .wf-ed-wrap { display: none !important; }
+    .lav-hidden-img-wrap { display: none !important; }
+
+    /* 顶部模式栏保持极简单行 */
+    .mode-bar {
+      flex-wrap: nowrap !important; align-items: center !important; gap: 6px !important;
+      margin-bottom: 5px !important;
+    }
+    .lav-mode-hint-m {
+      font-size: 11px; color: #6e76a6; background: #f3f2fc; border: 1px solid #e0e3f5;
+      padding: 2px 8px; border-radius: 99px; font-weight: 700; white-space: nowrap; flex-shrink: 0;
+    }
+
+    /* 手机窄屏匀称左右留白 */
+    .article-editor { padding: 10px 8px 20px 12px !important; }
+    .article-editor div { margin: 0 !important; }
+    .article-editor p { margin: 0 0 2px !important; }
+
+    /* 三类列表紧凑间距；仅在含可折叠子项(.has-any-kids)时自动让出左侧三角位 */
+    .article-editor ul:not(.lav-chk-list) {
+      list-style: none !important; margin: 4px 0 5px !important; padding-left: 15px !important;
+    }
+    .article-editor ul.lav-chk-list {
+      list-style: none !important; margin: 4px 0 5px !important; padding-left: 22px !important;
+    }
+    .article-editor ol {
+      list-style: none !important; margin: 4px 0 5px !important; padding-left: 24px !important;
+      counter-reset: lavOlM;
+    }
+    .article-editor ul:not(.lav-chk-list).has-any-kids { padding-left: 31px !important; }
+    .article-editor ul.lav-chk-list.has-any-kids { padding-left: 38px !important; }
+    .article-editor ol.has-any-kids { padding-left: 42px !important; }
+
+    /* 嵌套子级收紧，手机多层缩进依然舒展 */
+    .article-editor ul ul, .article-editor ol ul { margin: 2px 0 2px !important; padding-left: 17px !important; }
+    .article-editor ul ul.lav-chk-list, .article-editor ol ul.lav-chk-list { padding-left: 20px !important; }
+    .article-editor ul ol, .article-editor ol ol { margin: 2px 0 2px !important; padding-left: 21px !important; }
+    .article-editor ul ul.has-any-kids, .article-editor ol ul.has-any-kids { padding-left: 31px !important; }
+    .article-editor ul ul.lav-chk-list.has-any-kids, .article-editor ol ul.lav-chk-list.has-any-kids { padding-left: 36px !important; }
+    .article-editor ul ol.has-any-kids, .article-editor ol ol.has-any-kids { padding-left: 39px !important; }
+
+    .article-editor li {
+      position: relative; margin: 3px 0 !important; padding-left: 1px !important;
+      line-height: 1.75; font-size: 15px;
+    }
+
+    /* 1) 圆点 */
+    .article-editor ul:not(.lav-chk-list) > li::before {
+      content: ""; position: absolute; left: -13px; top: 10.5px;
+      width: 6px; height: 6px; border-radius: 50%; background: #7782cc; box-sizing: border-box;
+    }
+    .article-editor ul:not(.lav-chk-list) ul:not(.lav-chk-list) > li::before {
+      background: transparent; border: 1.6px solid #8a94d6;
+    }
+    .article-editor ul:not(.lav-chk-list) ul:not(.lav-chk-list) ul:not(.lav-chk-list) > li::before {
+      background: #9ea7de; border: none; border-radius: 1.5px; width: 5.5px; height: 5.5px; top: 11px;
+    }
+
+    /* 2) 数字序号 */
+    .article-editor ol > li { counter-increment: lavOlM; }
+    .article-editor ol > li::before {
+      content: counter(lavOlM) "."; position: absolute; left: -26px; width: 21px; top: 0;
+      text-align: right; color: #5b68c4; font-weight: 700; font-size: 14px; font-variant-numeric: tabular-nums;
+    }
+
+    /* 3) 待办方框（16px 方便手机点按） */
+    .article-editor ul.lav-chk-list > li::before {
+      content: ""; position: absolute; left: -21px; top: 5.5px;
+      width: 16px; height: 16px; border: 1.6px solid #7d88cf; border-radius: 4.5px;
+      background: #fff; box-sizing: border-box; cursor: pointer;
+    }
+    .article-editor ul.lav-chk-list > li[data-checked="1"]::before {
+      content: "✓"; background: #6b76d6; border-color: #6b76d6; color: #fff;
+      font-size: 11.5px; font-weight: 700; line-height: 13px; text-align: center;
+    }
+    .article-editor ul.lav-chk-list > li[data-checked="1"] { color: #9097b8; }
+    .article-editor ul.lav-chk-list > li[data-checked="1"]:not(.has-kids) { text-decoration: line-through; }
+    .article-editor ul.lav-chk-list > li[data-checked="1"] > ul,
+    .article-editor ul.lav-chk-list > li[data-checked="1"] > ol { color: var(--text-main, #23263d); }
+
+    /* 手机易点 18×18 SVG 折叠三角 */
+    .article-editor li.has-kids::after {
+      content: ""; position: absolute; left: -33px; top: 4px;
+      width: 18px; height: 18px; border-radius: 5px;
+      background-repeat: no-repeat; background-position: center; background-size: 13px 13px;
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3.5 5.5 L8 11 L12.5 5.5 Z' fill='%236c76c2'/%3E%3C/svg%3E");
+      cursor: pointer; user-select: none;
+    }
+    .article-editor ul.lav-chk-list > li.has-kids::after { left: -40px; }
+    .article-editor ol > li.has-kids::after { left: -44px; }
+    .article-editor li.has-kids[data-collapsed="1"]::after {
+      background-color: #eceefc;
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M5.5 3.5 L11 8 L5.5 12.5 Z' fill='%23424ea3'/%3E%3C/svg%3E");
+    }
+    .article-editor li[data-collapsed="1"] > ul,
+    .article-editor li[data-collapsed="1"] > ol { display: none !important; }
+
+    /* 工具栏新按钮 */
+    .rt-btn.lav-ext-btn-m { min-width: 26px; text-align: center; }
+
+    /* 智能上下文小条（挂在工具栏底部，仅在列表或表格内出现，绝不被输入法挡住） */
+    .lav-ctx-bar-m {
+      display: none; align-items: center; gap: 5px; width: 100%;
+      overflow-x: auto; flex-wrap: nowrap; scrollbar-width: none; -webkit-overflow-scrolling: touch;
+      padding: 5px 2px 1px; margin-top: 4px; border-top: 1px dashed rgba(130,138,200,0.32);
+    }
+    .lav-ctx-bar-m::-webkit-scrollbar { display: none; }
+    .lav-ctx-bar-m.show { display: flex; }
+    .lcb-btn {
+      padding: 3px 8px; border: 1px solid #d5dbf4; background: #fff; color: #3d457c;
+      border-radius: 6px; font-size: 11.5px; font-weight: 700; white-space: nowrap; flex-shrink: 0;
+    }
+    .lcb-btn:active { background: #e8ecfc; }
+    .lcb-btn.del { color: #c93b4b; border-color: #f3c8d0; background: #fff5f6; }
+    .lcb-sep { width: 1px; height: 14px; background: #dbe0f2; flex-shrink: 0; }
+    .lcb-dot {
+      width: 17px; height: 17px; border-radius: 50%; border: 1px solid rgba(60,65,110,0.22);
+      display: inline-block; flex-shrink: 0;
+    }
+
+    /* 手机独立横向滑动表格 */
+    .article-editor .lav-tbl-wrap {
+      width: 100%; max-width: 100%; overflow-x: auto; overflow-y: visible;
+      -webkit-overflow-scrolling: touch;
+      margin: 7px 0 !important; padding-bottom: 5px;
+    }
+    .article-editor table.lav-table {
+      width: max-content; min-width: 100%; border-collapse: separate; border-spacing: 0;
+      border: 1px solid #cfd6f0; border-radius: 9px; overflow: hidden;
+      background: #fff; font-size: 13.5px; table-layout: fixed;
+      box-shadow: 0 1px 4px rgba(66,78,163,0.06);
+    }
+    .article-editor table.lav-table th, .article-editor table.lav-table td {
+      border-right: 1px solid #e3e7f6; border-bottom: 1px solid #e3e7f6;
+      padding: 6px 8px; vertical-align: top; min-width: 60px;
+      word-break: break-word; overflow-wrap: anywhere; line-height: 1.55;
+    }
+    .article-editor table.lav-table tr > *:last-child { border-right: none; }
+    .article-editor table.lav-table tr:last-child > * { border-bottom: none; }
+    .article-editor table.lav-table th { background: #f2f0fc; color: #363e75; font-weight: 700; text-align: left; }
+
+    /* 手机建表弹窗 */
+    #lavTableModalM {
+      position: fixed; inset: 0; z-index: 100030; background: rgba(35,38,61,0.38);
+      display: none; align-items: center; justify-content: center; padding: 18px;
+    }
+    #lavTableModalM.show { display: flex; }
+    .ltm-box {
+      width: 100%; max-width: 310px; background: #fcfcff; border: 1px solid #cfd6f2;
+      border-radius: 14px; padding: 14px 15px; box-shadow: 0 12px 30px rgba(42,49,98,0.24);
+    }
+    .ltm-title { font-size: 14px; font-weight: 700; color: #363e75; margin-bottom: 10px; display: flex; justify-content: space-between; align-items: center; }
+    .ltm-presets { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-bottom: 10px; }
+    .ltm-pre-btn {
+      padding: 6px 4px; border: 1px solid #d7dcf4; background: #fff; color: #424ea3;
+      border-radius: 8px; font-size: 12px; font-weight: 700;
+    }
+    .ltm-pre-btn.active { background: #5b68c4; color: #fff; border-color: #5b68c4; }
+    .ltm-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 9px; font-size: 13px; color: #3d457c; }
+    .ltm-step { display: inline-flex; align-items: center; gap: 8px; }
+    .ltm-step button {
+      width: 28px; height: 28px; border-radius: 7px; border: 1px solid #cfd6f2;
+      background: #fff; color: #424ea3; font-size: 15px; font-weight: 700;
+    }
+    .ltm-step span { min-width: 24px; text-align: center; font-weight: 700; }
+    .ltm-foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
+
+    .lav-img-uploading {
+      display: inline-flex; align-items: center; gap: 5px; padding: 3px 10px; margin: 4px 0;
+      border-radius: 99px; background: #eef0fd; border: 1px dashed #8c98d6; color: #424ea3; font-size: 12px; font-weight: 700;
+    }
+  `;
+  document.head.appendChild(st);
+
+  /* ---------- 2. 辅助工具与自动元素定位 ---------- */
+  function rEsc(s) { return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
+  function toastM(msg, isErr) {
+    if (typeof showLavToastM === 'function') showLavToastM(msg, !!isErr);
+    else if (isErr) alert(msg);
+  }
+  function getEditorElByCtx(ctx) {
+    const ids = ctx === 'note'
+      ? ['qnArticle', 'mnArticle', 'mNoteEdArticle', 'noteArticle']
+      : ['mNoteArticle', 'mcArticle', 'mCardArticle', 'cardArticle'];
+    for (let i = 0; i < ids.length; i++) {
+      const el = document.getElementById(ids[i]);
+      if (el) return el;
+    }
+    const ovSel = ctx === 'note'
+      ? '#noteOverlay, #noteEditorOverlay, #mNoteOverlay'
+      : '#cardOverlay, #cardEditorOverlay, #mCardOverlay';
+    const ov = document.querySelector(ovSel);
+    return ov ? ov.querySelector('.article-editor') : null;
+  }
+  function getActiveArticleEditor() {
+    const sel = window.getSelection();
+    if (sel && sel.rangeCount) {
+      const n = sel.anchorNode, el = n && (n.nodeType === 1 ? n : n.parentElement);
+      const ed = el && el.closest('.article-editor');
+      if (ed && ed.getAttribute('contenteditable') === 'true') return ed;
+    }
+    return null;
+  }
+  function getListKind(l) { return !l ? '' : (l.tagName === 'OL' ? 'ol' : (l.tagName === 'UL' ? (l.classList.contains('lav-chk-list') ? 'chk' : 'ul') : '')); }
+  function makeListOfKind(k) { const el = document.createElement(k === 'ol' ? 'ol' : 'ul'); if (k === 'chk') el.className = 'lav-chk-list'; return el; }
+  function getLiOwnText(li) {
+    return Array.from(li.childNodes).filter(n => !(n.nodeType === 1 && (n.tagName === 'UL' || n.tagName === 'OL'))).map(n => n.textContent || '').join('').trim();
+  }
+  function cleanLeadingMarkerHtml(html) {
+    const s = String(html || '');
+    const c = s.replace(/^(\s*(?:<span[^>]*>\s*)*)(?:[•●◦▪▫]\s+|☐\s+|☑\s+|\[\s*\]\s+|\[x\]\s+)/i, '$1');
+    return c.replace(/<[^>]+>/g, '').trim() ? c : s;
+  }
+  function findFirstTextNode(el) {
+    for (let i = 0; i < el.childNodes.length; i++) {
+      const c = el.childNodes[i];
+      if (c.nodeType === 3 && c.nodeValue.trim()) return c;
+      if (c.nodeType === 1) { const r = findFirstTextNode(c); if (r) return r; }
+    }
+    return null;
+  }
+  function cleanStrayMarkersInLi(li) {
+    if (!li) return;
+    for (let i = 0; i < li.childNodes.length; i++) {
+      const nd = li.childNodes[i];
+      if (nd.nodeType === 1 && (nd.tagName === 'UL' || nd.tagName === 'OL')) break;
+      if (nd.nodeType === 3 && nd.nodeValue.trim()) {
+        const m = nd.nodeValue.match(/^[\s\u00a0]*(?:[•●◦▪▫]\s+|☐\s+|☑\s+|\[\s*\]\s+|\[x\]\s+)+/i);
+        if (m) {
+          const rest = nd.nodeValue.slice(m[0].length);
+          const hasSib = Array.from(li.childNodes).some((x, idx) => idx > i && !(x.nodeType === 1 && (x.tagName === 'UL' || x.tagName === 'OL')) && (x.textContent || '').trim());
+          if (rest.trim() || hasSib) nd.nodeValue = rest;
+        }
+        break;
+      }
+      if (nd.nodeType === 1 && nd.tagName !== 'BR' && (nd.textContent || '').trim()) {
+        const ft = findFirstTextNode(nd);
+        if (ft) {
+          const m = ft.nodeValue.match(/^[\s\u00a0]*(?:[•●◦▪▫]\s+|☐\s+|☑\s+|\[\s*\]\s+|\[x\]\s+)+/i);
+          if (m && ft.nodeValue.slice(m[0].length).trim()) ft.nodeValue = ft.nodeValue.slice(m[0].length);
+        }
+        break;
+      }
+    }
+  }
+  function treeNodesToNestedHtml(ns, listType) {
+    if (!Array.isArray(ns) || !ns.length) return '';
+    const tag = listType === 'num' ? 'ol' : 'ul', cls = listType === 'chk' ? ' class="lav-chk-list"' : '';
+    return '<' + tag + cls + '>' + ns.map(n => {
+      const done = !!(n && (n.done || n.checked));
+      const colAttr = (n && n.collapsed) ? ' data-collapsed="1"' : '';
+      const chkAttr = listType === 'chk' ? (' data-checked="' + (done ? '1' : '0') + '"') : '';
+      let h = (n && n.html) ? String(n.html) : '';
+      if (typeof stripSeqPrefix === 'function') h = stripSeqPrefix(h);
+      h = cleanLeadingMarkerHtml(h);
+      const kids = (n && n.children && n.children.length) ? treeNodesToNestedHtml(n.children, listType) : '';
+      return '<li' + chkAttr + colAttr + '>' + (h || '<br>') + kids + '</li>';
+    }).join('') + '</' + tag + '>';
+  }
+  function rawContentToUnifiedHtml(raw) {
+    if (!raw) return '';
+    const s = String(raw);
+    if (s.indexOf('WF_ART:') === 0) return s.slice(7);
+    const colon = s.indexOf(':');
+    if (s.indexOf('WF_') === 0 && colon > 0 && colon < 15) {
+      const pref = s.slice(0, colon + 1);
+      try {
+        const tree = JSON.parse(s.slice(colon + 1));
+        if (Array.isArray(tree)) {
+          const isChk = /CHK|CHECK|TODO/i.test(pref) || tree.some(x => x && (typeof x.done === 'boolean' || typeof x.checked === 'boolean'));
+          return treeNodesToNestedHtml(tree, isChk ? 'chk' : (pref === 'WF_NUM:' ? 'num' : 'bul'));
+        }
+      } catch (e) {}
+    }
+    return s;
+  }
+  function fixMalformedNestedLists(ed) {
+    ed.querySelectorAll('ul, ol').forEach(list => {
+      Array.from(list.children).forEach(ch => {
+        if (ch.tagName === 'UL' || ch.tagName === 'OL') {
+          const prev = ch.previousElementSibling;
+          if (prev && prev.tagName === 'LI') prev.appendChild(ch);
+          else {
+            const li = document.createElement('li');
+            if (list.classList.contains('lav-chk-list')) li.setAttribute('data-checked', '0');
+            list.insertBefore(li, ch); li.appendChild(ch);
+          }
+        }
+      });
+    });
+  }
+  function mergeAdjacentSameLists(box) {
+    if (!box) return;
+    let cur = box.firstElementChild;
+    while (cur) {
+      const next = cur.nextElementSibling;
+      if (next && (cur.tagName === 'UL' || cur.tagName === 'OL') && cur.tagName === next.tagName && getListKind(cur) === getListKind(next)) {
+        while (next.firstChild) cur.appendChild(next.firstChild);
+        next.remove(); continue;
+      }
+      cur = next;
+    }
+  }
+  function syncListMeta(ed, cleanMarkers) {
+    if (!ed) return;
+    fixMalformedNestedLists(ed);
+    ed.querySelectorAll('ul, ol').forEach(l => { if (!l.querySelector('li')) l.remove(); });
+    ed.querySelectorAll('li').forEach(li => {
+      if (cleanMarkers) cleanStrayMarkersInLi(li);
+      const hasSub = Array.from(li.children).some(c => c.tagName === 'UL' || c.tagName === 'OL');
+      li.classList.toggle('has-kids', hasSub);
+      if (!hasSub && li.hasAttribute('data-collapsed')) li.removeAttribute('data-collapsed');
+      const inChk = li.parentElement && li.parentElement.classList.contains('lav-chk-list');
+      if (inChk) {
+        if (!li.hasAttribute('data-checked')) li.setAttribute('data-checked', '0');
+        if (li.getAttribute('data-checked') === '1' && !getLiOwnText(li) && !hasSub) li.setAttribute('data-checked', '0');
+      } else if (li.hasAttribute('data-checked')) li.removeAttribute('data-checked');
+    });
+    ed.querySelectorAll('ul, ol').forEach(list => {
+      const hasAny = Array.from(list.children).some(ch => ch.tagName === 'LI' && ch.classList.contains('has-kids'));
+      list.classList.toggle('has-any-kids', hasAny);
+    });
+  }
+  function normalizeTablesInEditor(ed) {
+    if (!ed) return;
+    ed.querySelectorAll('table.lav-table').forEach(tbl => {
+      if (!tbl.parentElement || !tbl.parentElement.classList.contains('lav-tbl-wrap')) {
+        const wrap = document.createElement('div'); wrap.className = 'lav-tbl-wrap';
+        tbl.parentNode.insertBefore(wrap, tbl); wrap.appendChild(tbl);
+      }
+      let maxCols = 0;
+      tbl.querySelectorAll('tr').forEach(r => { maxCols = Math.max(maxCols, r.children.length); });
+      if (!maxCols) return;
+      let cg = tbl.querySelector('colgroup');
+      if (!cg) { cg = document.createElement('colgroup'); tbl.insertBefore(cg, tbl.firstChild); }
+      while (cg.children.length < maxCols) { const col = document.createElement('col'); col.style.width = '110px'; cg.appendChild(col); }
+      while (cg.children.length > maxCols) cg.lastElementChild.remove();
+      Array.from(cg.children).forEach(col => { if (!col.style.width) col.style.width = '110px'; });
+    });
+    if (ed.lastElementChild && ed.lastElementChild.classList.contains('lav-tbl-wrap')) {
+      const d = document.createElement('div'); d.innerHTML = '<br>'; ed.appendChild(d);
+    }
+  }
+  function notifyEditorChanged(ed) {
+    if (!ed) return;
+    syncListMeta(ed, false);
+    normalizeTablesInEditor(ed);
+    ed.dispatchEvent(new Event('input', { bubbles: true }));
+    if (typeof updateWordCount === 'function') {
+      const ctx = (ed === getEditorElByCtx('note')) ? 'note' : 'card';
+      try { updateWordCount(ctx); } catch (e) {}
+    }
+  }
+
+  /* ---------- 3. 接管全局加载/序列化/正文按钮 ---------- */
+  function unifiedLoadContent(ctx, raw) {
+    const artEl = getEditorElByCtx(ctx);
+    if (typeof editorMode !== 'undefined') editorMode[ctx] = 'article';
+    if (artEl) { artEl.innerHTML = rawContentToUnifiedHtml(raw); syncListMeta(artEl, true); normalizeTablesInEditor(artEl); }
+    unifiedRenderEditorUI(ctx);
+  }
+  function unifiedRenderEditorUI(ctx) {
+    if (typeof editorMode !== 'undefined') editorMode[ctx] = 'article';
+    const artEl = getEditorElByCtx(ctx);
+    if (artEl) {
+      artEl.style.display = 'block';
+      const parent = artEl.parentElement;
+      if (parent) parent.querySelectorAll('.wf-ed-wrap').forEach(w => { w.style.display = 'none'; });
+    }
+    if (typeof updateWordCount === 'function') { try { updateWordCount(ctx); } catch (e) {} }
+  }
+  function unifiedSerializeContent(ctx) {
+    const artEl = getEditorElByCtx(ctx);
+    if (!artEl) return '';
+    syncListMeta(artEl, false); normalizeTablesInEditor(artEl);
+    const htmlStr = artEl.innerHTML;
+    return (htmlStr.replace(/<[^>]+>/g, '').trim() !== '' || /<(img|table)\b/i.test(htmlStr)) ? ('WF_ART:' + htmlStr) : '';
+  }
+  try { loadContentIntoEditor = unifiedLoadContent; } catch (e) {}
+  window.loadContentIntoEditor = unifiedLoadContent;
+  try { renderEditorUI = unifiedRenderEditorUI; } catch (e) {}
+  window.renderEditorUI = unifiedRenderEditorUI;
+  try { setEditorMode = function(ctx) { unifiedRenderEditorUI(ctx); }; } catch (e) {}
+  window.setEditorMode = function(ctx) { unifiedRenderEditorUI(ctx); };
+  try { serializeEditorContent = unifiedSerializeContent; } catch (e) {}
+  window.serializeEditorContent = unifiedSerializeContent;
+
+  if (typeof window.applyHeading === 'function') {
+    const _origAH = window.applyHeading;
+    const wrappedAH = function(ctx, tag) {
+      if (tag === 'DIV') {
+        const ed = getEditorElByCtx(ctx), sel = window.getSelection();
+        if (ed && ed.getAttribute('contenteditable') === 'true' && sel && sel.rangeCount) {
+          const lis = getSelectedListItems(ed, sel);
+          if (lis.length) { extractLisToDivs(lis, ed, false); return; }
+        }
+      }
+      return _origAH.apply(this, arguments);
+    };
+    try { applyHeading = wrappedAH; } catch (e) {}
+    window.applyHeading = wrappedAH;
+  }
+
+  /* ---------- 4. 手机工具栏增强 + 内嵌式智能上下文条 ---------- */
+  function bindTouchAction(btn, fn) {
+    const handler = function(e) { e.preventDefault(); e.stopPropagation(); fn(e); };
+    btn.addEventListener('pointerdown', handler);
+  }
+
+  function buildCtxBarsForToolbar(tb, ed) {
+    // 1) 列表上下文条（光标进列表才出现）
+    let listBar = tb.querySelector('.lav-list-ctx-m');
+    if (!listBar) {
+      listBar = document.createElement('div');
+      listBar.className = 'lav-ctx-bar-m lav-list-ctx-m';
+      const lActs = [
+        ['⇥ 缩进', 'indent'], ['⇤ 退格', 'outdent'],
+        ['↑ 上移', 'up'],     ['↓ 下移', 'down'],
+        ['T 变正文', 'toText']
+      ];
+      lActs.forEach(a => {
+        const b = document.createElement('button');
+        b.type = 'button'; b.className = 'lcb-btn'; b.textContent = a[0];
+        bindTouchAction(b, () => runListContextAction(ed, a[1]));
+        listBar.appendChild(b);
+      });
+      tb.appendChild(listBar);
+    }
+
+    // 2) 表格上下文条（光标进表格才出现）
+    let tblBar = tb.querySelector('.lav-tbl-ctx-m');
+    if (!tblBar) {
+      tblBar = document.createElement('div');
+      tblBar.className = 'lav-ctx-bar-m lav-tbl-ctx-m';
+      const tActs = [
+        ['+上行','addRowBefore'], ['+下行','addRowAfter'], ['删行','delRow'], ['|'],
+        ['+左列','addColBefore'], ['+右列','addColAfter'], ['删列','delCol'], ['|'],
+        ['宽+','widenCol'], ['宽-','narrowCol'], ['|']
+      ];
+      tActs.forEach(a => {
+        if (a[0] === '|') { const s = document.createElement('span'); s.className = 'lcb-sep'; tblBar.appendChild(s); return; }
+        const b = document.createElement('button');
+        b.type = 'button'; b.className = 'lcb-btn'; b.textContent = a[0];
+        bindTouchAction(b, () => runTableContextAction(ed, a[1]));
+        tblBar.appendChild(b);
+      });
+      const bgs = [['','#ffffff'],['#f4f1fd','#f4f1fd'],['#eef2fd','#eef2fd'],['#ecf7f1','#ecf7f1'],['#fef7e4','#fef7e4'],['#fdf0f5','#fdf0f5']];
+      bgs.forEach(d => {
+        const dot = document.createElement('span');
+        dot.className = 'lcb-dot'; dot.style.background = d[1];
+        bindTouchAction(dot, () => runTableBgAction(ed, d[0]));
+        tblBar.appendChild(dot);
+      });
+      const sEnd = document.createElement('span'); sEnd.className = 'lcb-sep'; tblBar.appendChild(sEnd);
+      const delB = document.createElement('button');
+      delB.type = 'button'; delB.className = 'lcb-btn del'; delB.textContent = '🗑 删表';
+      bindTouchAction(delB, () => runTableContextAction(ed, 'delTable'));
+      tblBar.appendChild(delB);
+      tb.appendChild(tblBar);
+    }
+  }
+
+  function enhanceAllMobileToolbars() {
+    document.querySelectorAll('.article-editor').forEach(ed => {
+      const scope = ed.parentElement;
+      if (!scope) return;
+      const tb = scope.querySelector('.rt-toolbar') || (scope.parentElement && scope.parentElement.querySelector('.rt-toolbar'));
+      if (!tb) return;
+
+      // 寻找原有的独立“云端插图”条，收进工具栏节省竖屏空间
+      const hostBox = scope.closest('.m-overlay, .overlay, .modal-box, .m-body') || scope.parentElement;
+      let existingImgBtn = null;
+      if (hostBox) {
+        existingImgBtn = hostBox.querySelector('button[onclick*="ImagePicker"], button[onmousedown*="ImagePicker"]');
+        if (existingImgBtn && !tb.contains(existingImgBtn)) {
+          const wrapDiv = existingImgBtn.parentElement;
+          if (wrapDiv && wrapDiv.children.length <= 2) wrapDiv.classList.add('lav-hidden-img-wrap');
+        }
+      }
+
+      if (tb.dataset.lavUpgradedM !== '5') {
+        tb.dataset.lavUpgradedM = '5';
+        tb.querySelectorAll('.lav-ext-btn-m, .lav-ext-sep-m').forEach(el => el.remove());
+        const anchor = tb.querySelector('button[onclick*="removeFormat"], button[onmousedown*="removeFormat"]') || tb.querySelector('.rt-color-row');
+        const frag = document.createDocumentFragment();
+        const s1 = document.createElement('span'); s1.className = 'rt-sep lav-ext-sep-m'; frag.appendChild(s1);
+
+        const btns = [
+          { txt: '•',  fn: () => toggleLocalListEl(ed, 'ul') },
+          { txt: '1.', fn: () => toggleLocalListEl(ed, 'ol') },
+          { txt: '☑',  fn: () => toggleLocalListEl(ed, 'chk') },
+          { txt: '⊞',  fn: () => openMobileTableModal(ed) }
+        ];
+        if (existingImgBtn) {
+          btns.push({ txt: '🖼️', fn: () => { existingImgBtn.click(); } });
+        }
+        btns.forEach(cfg => {
+          const b = document.createElement('button');
+          b.type = 'button'; b.className = 'rt-btn lav-ext-btn-m'; b.textContent = cfg.txt;
+          bindTouchAction(b, cfg.fn);
+          frag.appendChild(b);
+        });
+        const s2 = document.createElement('span'); s2.className = 'rt-sep lav-ext-sep-m'; frag.appendChild(s2);
+        if (anchor) tb.insertBefore(frag, anchor); else tb.appendChild(frag);
+      }
+
+      buildCtxBarsForToolbar(tb, ed);
+
+      const modeBar = scope.querySelector('.mode-bar') || (hostBox && hostBox.querySelector('.mode-bar'));
+      if (modeBar && !modeBar.querySelector('.lav-mode-hint-m')) {
+        const hint = document.createElement('span');
+        hint.className = 'lav-mode-hint-m';
+        hint.textContent = '✦ 混排笔记';
+        modeBar.insertBefore(hint, modeBar.firstChild);
+      }
+    });
+  }
+
+  let _activeCellM = null, _activeTableM = null, _activeEdM = null;
+
+  function refreshMobileContextBars() {
+    document.querySelectorAll('.lav-ctx-bar-m').forEach(b => b.classList.remove('show'));
+    _activeCellM = null; _activeTableM = null; _activeEdM = null;
+    const sel = window.getSelection();
+    if (!sel || !sel.rangeCount) return;
+    const n = sel.anchorNode, el = n && (n.nodeType === 1 ? n : n.parentElement);
+    const ed = el && el.closest ? el.closest('.article-editor') : null;
+    if (!ed || ed.getAttribute('contenteditable') !== 'true') return;
+    const scope = ed.parentElement;
+    const tb = (scope && scope.querySelector('.rt-toolbar')) || (scope && scope.parentElement && scope.parentElement.querySelector('.rt-toolbar'));
+    if (!tb) return;
+
+    const cell = el.closest('table.lav-table td, table.lav-table th');
+    if (cell && ed.contains(cell)) {
+      _activeCellM = cell; _activeTableM = cell.closest('table.lav-table'); _activeEdM = ed;
+      const bar = tb.querySelector('.lav-tbl-ctx-m');
+      if (bar) bar.classList.add('show');
+      return;
+    }
+    const li = el.closest('li');
+    if (li && ed.contains(li)) {
+      _activeEdM = ed;
+      const bar = tb.querySelector('.lav-list-ctx-m');
+      if (bar) bar.classList.add('show');
+    }
+  }
+  document.addEventListener('selectionchange', refreshMobileContextBars);
+
+  /* ---------- 5. 多行选区识别 / 转正文 / 换类型 / 缩进 / 上下移动 ---------- */
+  function placeCaret(el, atStart) {
+    if (!el) return;
+    const r = document.createRange(); r.selectNodeContents(el); r.collapse(!!atStart);
+    const sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(r);
+  }
+  function saveSelSnapshot() {
+    const sel = window.getSelection();
+    if (!sel || !sel.rangeCount) return null;
+    const r = sel.getRangeAt(0);
+    return { sc: r.startContainer, so: r.startOffset, ec: r.endContainer, eo: r.endOffset };
+  }
+  function restoreSelSnapshot(snap, fallbackEl) {
+    const sel = window.getSelection();
+    if (!sel) return;
+    try {
+      if (snap && snap.sc && snap.ec && document.contains(snap.sc) && document.contains(snap.ec)) {
+        const r = document.createRange();
+        const maxS = snap.sc.nodeType === 3 ? snap.sc.nodeValue.length : snap.sc.childNodes.length;
+        const maxE = snap.ec.nodeType === 3 ? snap.ec.nodeValue.length : snap.ec.childNodes.length;
+        r.setStart(snap.sc, Math.min(snap.so, maxS)); r.setEnd(snap.ec, Math.min(snap.eo, maxE));
+        sel.removeAllRanges(); sel.addRange(r); return;
+      }
+    } catch (e) {}
+    if (fallbackEl) placeCaret(fallbackEl, false);
+  }
+  function isLiOwnContentSelected(li, range) {
+    const own = Array.from(li.childNodes).filter(n => !(n.nodeType === 1 && (n.tagName === 'UL' || n.tagName === 'OL')));
+    if (!own.length) return range.intersectsNode(li);
+    return own.some(n => {
+      if (!range.intersectsNode(n)) return false;
+      if (n.nodeType === 3) {
+        if (n === range.startContainer && range.startOffset >= n.nodeValue.length) return false;
+        if (n === range.endContainer && range.endOffset <= 0) return false;
+      }
+      return true;
+    });
+  }
+  function getSelectedListItems(ed, sel) {
+    if (!ed || !sel || !sel.rangeCount) return [];
+    const r = sel.getRangeAt(0);
+    if (r.collapsed) {
+      const anc = r.startContainer.nodeType === 1 ? r.startContainer : r.startContainer.parentElement;
+      const li = anc && anc.closest ? anc.closest('li') : null;
+      return (li && ed.contains(li)) ? [li] : [];
+    }
+    const matched = [];
+    ed.querySelectorAll('li').forEach(li => { if (isLiOwnContentSelected(li, r)) matched.push(li); });
+    return matched.filter(li => !matched.some(o => o !== li && o.contains(li)));
+  }
+  function isCaretAtStartOfLi(li, range) {
+    if (!range || !range.collapsed || !li.contains(range.startContainer)) return false;
+    const pre = document.createRange(); pre.selectNodeContents(li); pre.setEnd(range.startContainer, range.startOffset);
+    const frag = pre.cloneContents();
+    return !frag.querySelector('img, table, ul, ol') && frag.textContent.replace(/\u200b/g, '').length === 0;
+  }
+  function extractSingleLiToDivCore(li) {
+    const list = li.parentElement;
+    if (!list || (list.tagName !== 'UL' && list.tagName !== 'OL')) return null;
+    const ownSub = [], div = document.createElement('div');
+    Array.from(li.childNodes).forEach(c => {
+      if (c.nodeType === 1 && (c.tagName === 'UL' || c.tagName === 'OL')) ownSub.push(c); else div.appendChild(c);
+    });
+    if (!div.innerHTML.trim()) div.innerHTML = '<br>';
+    const afterSibs = [];
+    for (let nx = li.nextElementSibling; nx; ) { const t = nx.nextElementSibling; if (nx.tagName === 'LI') afterSibs.push(nx); nx = t; }
+    li.remove();
+    const payload = [div];
+    ownSub.forEach(sl => { if (sl.querySelector('li')) payload.push(sl); });
+    if (afterSibs.length) { const al = makeListOfKind(getListKind(list)); afterSibs.forEach(it => al.appendChild(it)); payload.push(al); }
+    let curList = list;
+    while (curList.parentElement && curList.parentElement.tagName === 'LI') {
+      const pLi = curList.parentElement, pList = pLi.parentElement; if (!pList) break;
+      const pAfter = [];
+      for (let pnx = pLi.nextElementSibling; pnx; ) { const pt = pnx.nextElementSibling; if (pnx.tagName === 'LI') pAfter.push(pnx); pnx = pt; }
+      if (!curList.querySelector('li')) curList.remove();
+      if (pAfter.length) { const pal = makeListOfKind(getListKind(pList)); pAfter.forEach(it => pal.appendChild(it)); payload.push(pal); }
+      curList = pList;
+    }
+    const host = curList.parentNode, ref = curList.nextSibling;
+    payload.forEach(nd => host.insertBefore(nd, ref));
+    if (!curList.querySelector('li')) curList.remove();
+    mergeAdjacentSameLists(host);
+    return div;
+  }
+  function extractLisToDivs(lis, ed, focusAtStart) {
+    if (!lis || !lis.length) return;
+    const snap = saveSelSnapshot();
+    let firstD = null, lastD = null;
+    lis.forEach(li => { if (document.contains(li)) { const d = extractSingleLiToDivCore(li); if (d) { if (!firstD) firstD = d; lastD = d; } } });
+    syncListMeta(ed, false); notifyEditorChanged(ed);
+    if (focusAtStart && firstD) placeCaret(firstD, true); else restoreSelSnapshot(snap, lastD || firstD);
+    refreshMobileContextBars();
+  }
+  function convertLisToKind(lis, targetKind, ed) {
+    const snap = saveSelSnapshot(), groups = [];
+    lis.forEach(li => {
+      const p = li.parentElement;
+      if (!p || (p.tagName !== 'UL' && p.tagName !== 'OL')) return;
+      const g = groups[groups.length - 1];
+      if (g && g.parent === p && g.items[g.items.length - 1].nextElementSibling === li) g.items.push(li);
+      else groups.push({ parent: p, items: [li] });
+    });
+    groups.forEach(g => {
+      const list = g.parent; if (!document.contains(list)) return;
+      const allLis = Array.from(list.children).filter(c => c.tagName === 'LI');
+      if (g.items.length === allLis.length) {
+        const nl = makeListOfKind(targetKind);
+        while (list.firstChild) {
+          const ch = list.firstChild;
+          if (ch.nodeType === 1 && ch.tagName === 'LI') {
+            if (targetKind === 'chk' && !ch.hasAttribute('data-checked')) ch.setAttribute('data-checked', '0');
+            if (targetKind !== 'chk') ch.removeAttribute('data-checked');
+          }
+          nl.appendChild(ch);
+        }
+        list.parentNode.replaceChild(nl, list); mergeAdjacentSameLists(nl.parentNode); return;
+      }
+      const afterSibs = [];
+      for (let nx = g.items[g.items.length - 1].nextElementSibling; nx; ) { const t = nx.nextElementSibling; if (nx.tagName === 'LI') afterSibs.push(nx); nx = t; }
+      const mid = makeListOfKind(targetKind);
+      g.items.forEach(li => {
+        if (targetKind === 'chk' && !li.hasAttribute('data-checked')) li.setAttribute('data-checked', '0');
+        if (targetKind !== 'chk') li.removeAttribute('data-checked');
+        mid.appendChild(li);
+      });
+      const host = list.parentNode; host.insertBefore(mid, list.nextSibling);
+      if (afterSibs.length) { const al = makeListOfKind(getListKind(list)); afterSibs.forEach(it => al.appendChild(it)); host.insertBefore(al, mid.nextSibling); }
+      if (!list.querySelector('li')) list.remove();
+      mergeAdjacentSameLists(host);
+    });
+    syncListMeta(ed, true); notifyEditorChanged(ed); restoreSelSnapshot(snap, lis[lis.length - 1]);
+  }
+  function toggleLocalListEl(ed, kind) {
+    if (!ed || ed.getAttribute('contenteditable') !== 'true') return;
+    ed.focus();
+    const sel = window.getSelection();
+    if (!sel || !sel.rangeCount) return;
+    const r = sel.getRangeAt(0);
+    const sA = r.startContainer.nodeType === 1 ? r.startContainer : r.startContainer.parentElement;
+    const eA = r.endContainer.nodeType === 1 ? r.endContainer : r.endContainer.parentElement;
+    if (sA && eA && sA.closest('li') && eA.closest('li') && ed.contains(sA.closest('li')) && ed.contains(eA.closest('li'))) {
+      const lis = getSelectedListItems(ed, sel);
+      if (lis.length) {
+        if (lis.every(li => getListKind(li.parentElement) === kind)) extractLisToDivs(lis, ed, false);
+        else convertLisToKind(lis, kind, ed);
+        return;
+      }
+    }
+    document.execCommand(kind === 'ol' ? 'insertOrderedList' : 'insertUnorderedList', false, null);
+    const s2 = window.getSelection(), a2 = s2 && s2.anchorNode ? (s2.anchorNode.nodeType === 1 ? s2.anchorNode : s2.anchorNode.parentElement) : null;
+    const nl = a2 && a2.closest ? a2.closest('ul, ol') : null;
+    if (nl && kind === 'chk') { nl.classList.add('lav-chk-list'); Array.from(nl.children).forEach(li => { if (li.tagName === 'LI') li.setAttribute('data-checked', '0'); }); }
+    syncListMeta(ed, true); notifyEditorChanged(ed); refreshMobileContextBars();
+  }
+  function batchIndentLis(lis, ed) {
+    const snap = saveSelSnapshot(); let changed = false;
+    lis.forEach(li => {
+      if (!document.contains(li)) return;
+      const pList = li.parentElement, prevLi = li.previousElementSibling;
+      if (!pList || !prevLi || prevLi.tagName !== 'LI') return;
+      let childList = null;
+      for (let i = prevLi.children.length - 1; i >= 0; i--) {
+        if (prevLi.children[i].tagName === 'UL' || prevLi.children[i].tagName === 'OL') { childList = prevLi.children[i]; break; }
+      }
+      if (!childList) { childList = makeListOfKind(getListKind(pList)); prevLi.appendChild(childList); }
+      prevLi.removeAttribute('data-collapsed'); childList.appendChild(li);
+      if (childList.classList.contains('lav-chk-list') && !li.hasAttribute('data-checked')) li.setAttribute('data-checked', '0');
+      changed = true;
+    });
+    if (changed) notifyEditorChanged(ed);
+    restoreSelSnapshot(snap, lis[lis.length - 1]);
+  }
+  function batchOutdentLis(lis, ed) {
+    const snap = saveSelSnapshot(); let changed = false;
+    for (let i = lis.length - 1; i >= 0; i--) {
+      const li = lis[i]; if (!document.contains(li)) continue;
+      const pList = li.parentElement, pLi = pList && pList.parentElement;
+      if (pLi && pLi.tagName === 'LI' && pLi.parentElement) {
+        pLi.parentElement.insertBefore(li, pLi.nextSibling);
+        if (!pList.querySelector('li')) pList.remove();
+        changed = true;
+      } else { extractSingleLiToDivCore(li); changed = true; }
+    }
+    if (changed) notifyEditorChanged(ed);
+    restoreSelSnapshot(snap, lis[0]);
+    refreshMobileContextBars();
+  }
+  function runListContextAction(ed, act) {
+    const sel = window.getSelection();
+    const lis = getSelectedListItems(ed, sel);
+    if (!lis.length) return;
+    if (act === 'indent') batchIndentLis(lis, ed);
+    else if (act === 'outdent') batchOutdentLis(lis, ed);
+    else if (act === 'toText') extractLisToDivs(lis, ed, false);
+    else if (act === 'up') {
+      const snap = saveSelSnapshot(); let moved = false;
+      lis.forEach(li => {
+        if (li.parentElement && li.previousElementSibling) { li.parentElement.insertBefore(li, li.previousElementSibling); moved = true; }
+      });
+      if (moved) notifyEditorChanged(ed);
+      restoreSelSnapshot(snap, lis[0]);
+    } else if (act === 'down') {
+      const snap = saveSelSnapshot(); let moved = false;
+      for (let i = lis.length - 1; i >= 0; i--) {
+        const li = lis[i];
+        if (li.parentElement && li.nextElementSibling) { li.parentElement.insertBefore(li.nextElementSibling, li); moved = true; }
+      }
+      if (moved) notifyEditorChanged(ed);
+      restoreSelSnapshot(snap, lis[lis.length - 1]);
+    }
+  }
+
+  /* ---------- 6. 触屏防误触点击：折叠三角 + 待办勾选（本段局部沉底） ---------- */
+  function findLiByFirstLineY(ed, clientY) {
+    const lis = Array.from(ed.querySelectorAll('li')).filter(x => x.offsetParent !== null);
+    for (let i = lis.length - 1; i >= 0; i--) {
+      const r = lis[i].getBoundingClientRect();
+      if (clientY >= r.top - 5 && clientY <= Math.min(r.bottom + 3, r.top + 36)) return lis[i];
+    }
+    return null;
+  }
+
+  document.addEventListener('click', function(e) {
+    const ed = e.target && e.target.closest ? e.target.closest('.article-editor') : null;
+    if (!ed) return;
+    let li = findLiByFirstLineY(ed, e.clientY);
+    if (!li) { const c = e.target.closest ? e.target.closest('li') : null; if (c && ed.contains(c)) li = c; }
+    if (!li || !ed.contains(li)) return;
+
+    const rect = li.getBoundingClientRect(), dx = e.clientX - rect.left, dy = e.clientY - rect.top;
+    if (dy < -6 || dy > 38) return;
+
+    const pList = li.parentElement, kind = getListKind(pList);
+    const triLeft = kind === 'ol' ? -50 : (kind === 'chk' ? -45 : -38);
+    const triRight = kind === 'ol' ? -25 : (kind === 'chk' ? -22 : -15);
+
+    // 1) 折叠三角（阅读与编辑模式都可随时折叠展开）
+    if (li.classList.contains('has-kids') && dx >= triLeft && dx <= triRight) {
+      e.preventDefault(); e.stopPropagation();
+      if (li.getAttribute('data-collapsed') === '1') li.removeAttribute('data-collapsed');
+      else li.setAttribute('data-collapsed', '1');
+      if (ed.getAttribute('contenteditable') === 'true') notifyEditorChanged(ed);
+      return;
+    }
+
+    // 2) 待办方框（编辑模式下可勾选，且严格只在当前待办段内自动沉底）
+    if (kind === 'chk' && dx > -23 && dx <= 0) {
+      if (ed.getAttribute('contenteditable') !== 'true') return;
+      e.preventDefault(); e.stopPropagation();
+      const willCheck = li.getAttribute('data-checked') !== '1';
+      li.setAttribute('data-checked', willCheck ? '1' : '0');
+      if (willCheck) pList.appendChild(li);
+      else {
+        const fc = Array.from(pList.children).find(ch => ch !== li && ch.tagName === 'LI' && ch.getAttribute('data-checked') === '1');
+        if (fc) pList.insertBefore(li, fc);
+      }
+      notifyEditorChanged(ed);
+    }
+  }, true);
+
+  /* ---------- 7. 键盘交互（外接键盘 / 手机退格变正文 / 回车退空列表 / 快捷输入） ---------- */
+  function mobileKeydownHandler(e) {
+    const ed = getActiveArticleEditor(); if (!ed) return;
+    const sel = window.getSelection(); if (!sel || !sel.rangeCount) return;
+    const r = sel.getRangeAt(0), anc = r.startContainer.nodeType === 1 ? r.startContainer : r.startContainer.parentElement;
+
+    if (e.key === 'Backspace' && r.collapsed && !e.isComposing) {
+      const li = anc && anc.closest ? anc.closest('li') : null;
+      if (li && ed.contains(li) && isCaretAtStartOfLi(li, r)) {
+        e.preventDefault(); e.stopPropagation(); extractLisToDivs([li], ed, true); return;
+      }
+    }
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+      const li = anc && anc.closest ? anc.closest('li') : null;
+      if (li && ed.contains(li)) {
+        const hasSub = Array.from(li.children).some(c => c.tagName === 'UL' || c.tagName === 'OL');
+        if (!getLiOwnText(li) && !hasSub) { e.preventDefault(); e.stopPropagation(); batchOutdentLis([li], ed); return; }
+        setTimeout(() => syncListMeta(ed, false), 0);
+      }
+      return;
+    }
+    if (e.key === 'Tab') {
+      const lis = getSelectedListItems(ed, sel);
+      if (lis.length) {
+        e.preventDefault(); e.stopPropagation();
+        if (e.shiftKey) batchOutdentLis(lis, ed); else batchIndentLis(lis, ed);
+      } else if (!e.shiftKey) {
+        e.preventDefault(); e.stopPropagation(); document.execCommand('insertText', false, '\u3000\u3000');
+      }
+    }
+  }
+  try { onArticleKeydown = mobileKeydownHandler; } catch (e) {}
+  window.onArticleKeydown = mobileKeydownHandler;
+  document.addEventListener('keydown', mobileKeydownHandler, true);
+
+  document.addEventListener('input', function(e) {
+    const ed = e.target && e.target.closest ? e.target.closest('.article-editor') : null;
+    if (!ed || ed.getAttribute('contenteditable') !== 'true' || e.isComposing) return;
+    const sel = window.getSelection();
+    if (!sel || !sel.isCollapsed || !sel.rangeCount) return;
+    const r = sel.getRangeAt(0);
+    if (r.startContainer.nodeType !== 3) return;
+    const tn = r.startContainer, ae = tn.parentElement;
+    if (!ae || ae.closest('li, td, th, h1, h2, h3, h4')) return;
+    const before = tn.nodeValue.slice(0, r.startOffset);
+    let kind = /^[-*]\s$/.test(before) ? 'ul' : (/^1\.\s$/.test(before) ? 'ol' : (/^(?:\[\]|【】)\s$/.test(before) ? 'chk' : ''));
+    if (!kind) return;
+    const rest = tn.nodeValue.slice(r.startOffset), list = makeListOfKind(kind), li = document.createElement('li');
+    if (kind === 'chk') li.setAttribute('data-checked', '0');
+    li.innerHTML = rest ? rEsc(rest) : '<br>'; list.appendChild(li);
+    const blk = (ae !== ed && (ae.tagName === 'DIV' || ae.tagName === 'P')) ? ae : null;
+    if (blk && blk.parentNode) blk.parentNode.replaceChild(list, blk); else { tn.parentNode.insertBefore(list, tn); tn.remove(); }
+    placeCaret(li, false); notifyEditorChanged(ed); refreshMobileContextBars();
+  });
+
+  /* ---------- 8. 手机建表弹窗 + 表格编辑 + 智能贴表 ---------- */
+  let _tmEditor = null, _tmRange = null, _tmRows = 3, _tmCols = 3;
+
+  function buildLavTableHtml(rowsData, hasHeader) {
+    if (!rowsData || !rowsData.length) return '';
+    const maxC = Math.max.apply(null, rowsData.map(r => r.length));
+    if (!maxC) return '';
+    const colWidths = [];
+    for (let c = 0; c < maxC; c++) {
+      let maxLen = 0;
+      rowsData.forEach(r => {
+        String(r[c] || '').replace(/<br\s*\/?>/gi, '\n').split('\n').forEach(seg => {
+          const w = seg.replace(/[^\x00-\xff]/g, 'xx').length;
+          if (w > maxLen) maxLen = w;
+        });
+      });
+      colWidths.push(Math.max(72, Math.min(180, Math.round(maxLen * 7.5 + 24))));
+    }
+    const colHtml = colWidths.map(w => '<col style="width:' + w + 'px;">').join('');
+    const trs = rowsData.map((r, rIdx) => {
+      const tag = (hasHeader && rIdx === 0) ? 'th' : 'td';
+      let tds = '';
+      for (let c = 0; c < maxC; c++) {
+        const val = String(r[c] || '').trim();
+        tds += '<' + tag + '>' + (val ? val.split('\n').map(rEsc).join('<br>') : '<br>') + '</' + tag + '>';
+      }
+      return '<tr>' + tds + '</tr>';
+    }).join('');
+    return '<div class="lav-tbl-wrap"><table class="lav-table"><colgroup>' + colHtml + '</colgroup><tbody>' + trs + '</tbody></table></div><div><br></div>';
+  }
+
+  function fillGridIntoExistingTable(startCell, rowsData, ed) {
+    const tbl = startCell.closest('table.lav-table'), tbody = tbl && tbl.querySelector('tbody');
+    if (!tbody || !rowsData.length) return;
+    normalizeTablesInEditor(ed);
+    const startTr = startCell.parentElement;
+    const startR = Array.prototype.indexOf.call(tbody.children, startTr);
+    const startC = Array.prototype.indexOf.call(startTr.children, startCell);
+    const needR = startR + rowsData.length;
+    const needC = startC + Math.max.apply(null, rowsData.map(r => r.length));
+    const cg = tbl.querySelector('colgroup');
+    while (cg && cg.children.length < needC) { const col = document.createElement('col'); col.style.width = '110px'; cg.appendChild(col); }
+    Array.from(tbody.children).forEach(tr => {
+      const isThRow = tr.firstElementChild && tr.firstElementChild.tagName === 'TH';
+      while (tr.children.length < needC) { const c = document.createElement(isThRow ? 'th' : 'td'); c.innerHTML = '<br>'; tr.appendChild(c); }
+    });
+    while (tbody.children.length < needR) {
+      const tr = document.createElement('tr');
+      for (let i = 0; i < Math.max(needC, startTr.children.length); i++) { const td = document.createElement('td'); td.innerHTML = '<br>'; tr.appendChild(td); }
+      tbody.appendChild(tr);
+    }
+    rowsData.forEach((rowVals, dr) => {
+      const tr = tbody.children[startR + dr];
+      rowVals.forEach((val, dc) => {
+        const cell = tr && tr.children[startC + dc];
+        if (cell) { const clean = String(val || '').trim(); cell.innerHTML = clean ? clean.split('\n').map(rEsc).join('<br>') : '<br>'; }
+      });
+    });
+    notifyEditorChanged(ed);
+  }
+
+  function ensureMobileTableModal() {
+    let m = document.getElementById('lavTableModalM');
+    if (m) return m;
+    m = document.createElement('div');
+    m.id = 'lavTableModalM';
+    m.onclick = function(e) { if (e.target === m) m.classList.remove('show'); };
+    m.innerHTML =
+      '<div class="ltm-box">' +
+        '<div class="ltm-title"><span>⊞ 插入表格</span><button type="button" class="btn-ghost" style="padding:2px 7px;" onclick="document.getElementById(\'lavTableModalM\').classList.remove(\'show\')">✕</button></div>' +
+        '<div class="ltm-presets">' +
+          '<button type="button" class="ltm-pre-btn" data-r="2" data-c="2">2×2</button>' +
+          '<button type="button" class="ltm-pre-btn active" data-r="3" data-c="3">3×3</button>' +
+          '<button type="button" class="ltm-pre-btn" data-r="4" data-c="3">4×3</button>' +
+          '<button type="button" class="ltm-pre-btn" data-r="4" data-c="4">4×4</button>' +
+        '</div>' +
+        '<div class="ltm-row"><span>行数</span><div class="ltm-step"><button type="button" id="ltmRDec">−</button><span id="ltmRVal">3</span><button type="button" id="ltmRInc">+</button></div></div>' +
+        '<div class="ltm-row"><span>列数</span><div class="ltm-step"><button type="button" id="ltmCDec">−</button><span id="ltmCVal">3</span><button type="button" id="ltmCInc">+</button></div></div>' +
+        '<div class="ltm-row"><label style="display:flex;align-items:center;gap:6px;font-weight:600;"><input type="checkbox" id="ltmHeadCb" checked style="width:auto;margin:0;accent-color:#5b68c4;"> 包含表头</label></div>' +
+        '<div class="ltm-foot">' +
+          '<button type="button" class="btn-ghost" onclick="document.getElementById(\'lavTableModalM\').classList.remove(\'show\')">取消</button>' +
+          '<button type="button" class="btn-primary" id="ltmInsertBtn">插入表格</button>' +
+        '</div>' +
+      '</div>';
+    document.body.appendChild(m);
+
+    function syncVals() {
+      document.getElementById('ltmRVal').textContent = _tmRows;
+      document.getElementById('ltmCVal').textContent = _tmCols;
+      m.querySelectorAll('.ltm-pre-btn').forEach(b => b.classList.toggle('active', Number(b.dataset.r) === _tmRows && Number(b.dataset.c) === _tmCols));
+    }
+    m.querySelectorAll('.ltm-pre-btn').forEach(b => {
+      b.onclick = () => { _tmRows = Number(b.dataset.r); _tmCols = Number(b.dataset.c); syncVals(); };
+    });
+    document.getElementById('ltmRDec').onclick = () => { _tmRows = Math.max(1, _tmRows - 1); syncVals(); };
+    document.getElementById('ltmRInc').onclick = () => { _tmRows = Math.min(20, _tmRows + 1); syncVals(); };
+    document.getElementById('ltmCDec').onclick = () => { _tmCols = Math.max(1, _tmCols - 1); syncVals(); };
+    document.getElementById('ltmCInc').onclick = () => { _tmCols = Math.min(12, _tmCols + 1); syncVals(); };
+    document.getElementById('ltmInsertBtn').onclick = () => {
+      const wh = document.getElementById('ltmHeadCb').checked;
+      const data = [];
+      for (let i = 0; i < _tmRows; i++) { const row = []; for (let j = 0; j < _tmCols; j++) row.push(wh && i === 0 ? ('列' + (j + 1)) : ''); data.push(row); }
+      m.classList.remove('show');
+      if (_tmEditor) {
+        _tmEditor.focus();
+        const sel = window.getSelection();
+        if (_tmRange && _tmEditor.contains(_tmRange.commonAncestorContainer)) { sel.removeAllRanges(); sel.addRange(_tmRange); }
+        document.execCommand('insertHTML', false, buildLavTableHtml(data, wh));
+        notifyEditorChanged(_tmEditor);
+      }
+    };
+    return m;
+  }
+
+  function openMobileTableModal(ed) {
+    if (!ed || ed.getAttribute('contenteditable') !== 'true') return;
+    _tmEditor = ed;
+    const sel = window.getSelection();
+    _tmRange = (sel && sel.rangeCount && ed.contains(sel.getRangeAt(0).commonAncestorContainer)) ? sel.getRangeAt(0).cloneRange() : null;
+    ensureMobileTableModal().classList.add('show');
+  }
+
+  function runTableBgAction(ed, bg) {
+    if (!_activeCellM || !_activeTableM) return;
+    _activeCellM.style.backgroundColor = bg || '';
+    notifyEditorChanged(ed);
+  }
+
+  function runTableContextAction(ed, act) {
+    if (!_activeCellM || !_activeTableM) return;
+    normalizeTablesInEditor(ed);
+    const tr = _activeCellM.parentElement, tbody = tr.parentElement;
+    const cIdx = Array.prototype.indexOf.call(tr.children, _activeCellM), colCnt = tr.children.length;
+    const cg = _activeTableM.querySelector('colgroup');
+    const wrap = (_activeTableM.parentElement && _activeTableM.parentElement.classList.contains('lav-tbl-wrap')) ? _activeTableM.parentElement : _activeTableM;
+    if (act === 'widenCol' || act === 'narrowCol') {
+      const col = cg && cg.children[cIdx];
+      if (col) col.style.width = Math.max(60, Math.min(400, (parseInt(col.style.width, 10) || Math.round(_activeCellM.getBoundingClientRect().width) || 110) + (act === 'widenCol' ? 30 : -30))) + 'px';
+    } else if (act === 'addRowBefore' || act === 'addRowAfter') {
+      const nr = document.createElement('tr');
+      for (let i = 0; i < colCnt; i++) { const td = document.createElement('td'); td.innerHTML = '<br>'; nr.appendChild(td); }
+      tbody.insertBefore(nr, act === 'addRowBefore' ? tr : tr.nextSibling);
+    } else if (act === 'delRow') {
+      if (tbody.children.length <= 1) wrap.remove(); else tr.remove();
+    } else if (act === 'addColBefore' || act === 'addColAfter') {
+      if (cg) { const nc = document.createElement('col'); nc.style.width = '110px'; const rc = cg.children[cIdx] || null; cg.insertBefore(nc, act === 'addColBefore' ? rc : (rc ? rc.nextSibling : null)); }
+      Array.from(tbody.children).forEach(row => {
+        const ref = row.children[cIdx] || row.lastElementChild, cell = document.createElement(ref && ref.tagName === 'TH' ? 'th' : 'td');
+        cell.innerHTML = '<br>'; row.insertBefore(cell, act === 'addColBefore' ? ref : (ref ? ref.nextSibling : null));
+      });
+    } else if (act === 'delCol') {
+      if (colCnt <= 1) wrap.remove();
+      else { if (cg && cg.children[cIdx]) cg.children[cIdx].remove(); Array.from(tbody.children).forEach(row => { if (row.children[cIdx]) row.children[cIdx].remove(); }); }
+    } else if (act === 'delTable') {
+      wrap.remove();
+    }
+    notifyEditorChanged(ed);
+    refreshMobileContextBars();
+  }
+
+  /* ---------- 9. 复制纯净单换行 + 智能粘贴（贴图上云 / 表格 / 单换行） ---------- */
+  function extractCellPlainWithBreaks(cell) {
+    const tmp = cell.cloneNode(true);
+    tmp.querySelectorAll('br').forEach(b => b.replaceWith('\n'));
+    tmp.querySelectorAll('p, div, li').forEach(b => b.insertAdjacentText('beforebegin', '\n'));
+    return (tmp.textContent || '').replace(/\u00a0/g, ' ').replace(/\r\n?/g, '\n').replace(/\n{2,}/g, '\n').trim();
+  }
+  function parseMarkdownTable(lines) {
+    const clean = lines.map(l => l.trim()).filter(Boolean);
+    if (clean.length < 2 || !/^\|?[\s:]*-{2,}[\s:]*(\|[\s:]*-{2,}[\s:]*)+\|?$/.test(clean[1])) return null;
+    const splitRow = l => l.replace(/^\||\|$/g, '').split('|').map(c => c.trim());
+    const head = splitRow(clean[0]);
+    return head.length >= 2 ? { rows: [head].concat(clean.slice(2).map(splitRow)), hasHeader: true } : null;
+  }
+  function parseTsvTable(lines) {
+    const ne = lines.filter(l => l.trim() !== '');
+    if (ne.length < 2 || ne.filter(l => l.indexOf('\t') >= 0).length < ne.length * 0.7) return null;
+    const rows = ne.map(l => l.split('\t').map(c => c.trim()));
+    return Math.max.apply(null, rows.map(r => r.length)) >= 2 ? { rows: rows, hasHeader: true } : null;
+  }
+  function fragmentToCleanText(root) {
+    const out = [], isBlk = t => /^(DIV|P|H1|H2|H3|H4|H5|H6|LI|BLOCKQUOTE|PRE|TR|HR)$/.test(t);
+    function wIn(nd, buf) {
+      if (nd.nodeType === 3) { buf.push(nd.nodeValue.replace(/\u00a0/g, ' ')); return; }
+      if (nd.nodeType !== 1 || nd.tagName === 'IMG') return;
+      if (nd.tagName === 'BR') { buf.push('\n'); return; }
+      nd.childNodes.forEach(c => wIn(c, buf));
+    }
+    function wList(ul, depth) {
+      const isOl = ul.tagName === 'OL', isChk = ul.classList.contains('lav-chk-list'); let idx = 0;
+      Array.from(ul.children).forEach(li => {
+        if (li.tagName !== 'LI') return; idx++;
+        const parts = [], subs = [];
+        li.childNodes.forEach(c => { if (c.nodeType === 1 && (c.tagName === 'UL' || c.tagName === 'OL')) subs.push(c); else wIn(c, parts); });
+        const pref = isOl ? (idx + '. ') : (isChk ? (li.getAttribute('data-checked') === '1' ? '☑ ' : '☐ ') : '• ');
+        out.push('  '.repeat(depth) + pref + parts.join('').replace(/\n+$/g, '').trim());
+        subs.forEach(sl => wList(sl, depth + 1));
+      });
+    }
+    function wBox(box) {
+      let buf = []; const flush = () => { if (!buf.length) return; const s = buf.join(''); buf = []; if (s !== '') out.push(s.replace(/\n$/, '')); };
+      Array.from(box.childNodes).forEach(ch => {
+        if (ch.nodeType === 3) { const v = ch.nodeValue.replace(/\u00a0/g, ' '); if (v) buf.push(v); }
+        else if (ch.nodeType === 1) {
+          const t = ch.tagName;
+          if (t === 'TABLE') {
+            flush();
+            ch.querySelectorAll('tr').forEach(tr => out.push(Array.from(tr.children).map(c => (c.textContent || '').replace(/\u00a0/g, ' ').replace(/\s*\n\s*/g, ' ').trim()).join('\t')));
+          } else if (t === 'UL' || t === 'OL') { flush(); wList(ch, 0); }
+          else if (t === 'BR') { flush(); out.push(''); }
+          else if (isBlk(t)) {
+            flush();
+            if (Array.from(ch.children).some(s => isBlk(s.tagName) || s.tagName === 'UL' || s.tagName === 'OL' || s.tagName === 'TABLE')) wBox(ch);
+            else { const b = []; wIn(ch, b); const s = b.join(''); out.push(s === '\n' ? '' : s.replace(/\n$/, '')); }
+          } else wIn(ch, buf);
+        }
+      });
+      flush();
+    }
+    wBox(root); return out.join('\n');
+  }
+  document.addEventListener('copy', function(e) {
+    const sel = window.getSelection();
+    if (!sel || sel.isCollapsed || !sel.rangeCount) return;
+    const nd = sel.anchorNode && (sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement);
+    if (!nd || !nd.closest('.article-editor')) return;
+    const wrap = document.createElement('div'); wrap.appendChild(sel.getRangeAt(0).cloneContents());
+    e.preventDefault();
+    e.clipboardData.setData('text/plain', fragmentToCleanText(wrap));
+    e.clipboardData.setData('text/html', '<div data-lav-editor="1">' + wrap.innerHTML + '</div>');
+  });
+
+  function handlePasteImageFileM(ed, file) {
+    if (navigator.onLine === false) { toastM('📴 当前离线，联网后才能上传图片到云端', true); return; }
+    const phId = 'lav_up_m_' + Date.now() + '_' + Math.floor(Math.random() * 999);
+    document.execCommand('insertHTML', false, '<span id="' + phId + '" class="lav-img-uploading" contenteditable="false">⏳ 正在上传图片到云端...</span>');
+    const fr = new FileReader();
+    fr.onload = function() {
+      const dataUrl = String(fr.result || '');
+      google.script.run.withSuccessHandler(saved => {
+        const ph = document.getElementById(phId);
+        if (saved && saved.id) {
+          const img = document.createElement('img');
+          img.className = 'note-inline-img'; img.alt = saved.name || 'image';
+          img.src = 'https://lh3.googleusercontent.com/d/' + encodeURIComponent(saved.id);
+          img.setAttribute('onerror', "this.onerror=null;this.src='https://drive.google.com/thumbnail?id=" + encodeURIComponent(saved.id) + "&sz=w1600'");
+          if (ph && ph.parentNode) ph.parentNode.replaceChild(img, ph); else ed.appendChild(img);
+          notifyEditorChanged(ed); toastM('🖼️ 图片已保存到云端', false);
+        } else { if (ph) ph.remove(); toastM('⚠️ 图片上传失败', true); }
+      }).withFailureHandler(err => {
+        const ph = document.getElementById(phId); if (ph) ph.remove();
+        toastM('⚠️ 图片上传失败：' + (err && err.message ? err.message : err), true);
+      }).uploadNoteImageToDrive(dataUrl, file.type || 'image/png', file.name || '');
+    };
+    fr.readAsDataURL(file);
+  }
+
+  document.addEventListener('paste', function(e) {
+    const ed = e.target && e.target.closest ? e.target.closest('.article-editor') : null;
+    if (!ed || ed.getAttribute('contenteditable') !== 'true') return;
+    const cd = e.clipboardData; if (!cd) return;
+
+    const imgItem = Array.from(cd.items || []).find(it => it.kind === 'file' && String(it.type || '').indexOf('image/') === 0);
+    if (imgItem) { const f = imgItem.getAsFile(); if (f) { e.preventDefault(); e.stopImmediatePropagation(); handlePasteImageFileM(ed, f); return; } }
+
+    const sel = window.getSelection();
+    const anc = (sel && sel.anchorNode) ? (sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement) : null;
+    const activeTd = anc && anc.closest ? anc.closest('table.lav-table td, table.lav-table th') : null;
+    const htmlData = cd.getData('text/html') || '';
+
+    if (htmlData.indexOf('data-lav-editor="1"') >= 0) {
+      e.preventDefault(); e.stopImmediatePropagation();
+      const tmp = document.createElement('div'); tmp.innerHTML = htmlData;
+      const inner = tmp.querySelector('[data-lav-editor="1"]');
+      document.execCommand('insertHTML', false, inner ? inner.innerHTML : htmlData);
+      syncListMeta(ed, true); notifyEditorChanged(ed); return;
+    }
+
+    if (/<table[\s>]/i.test(htmlData)) {
+      const tmp = document.createElement('div'); tmp.innerHTML = htmlData;
+      const srcTbl = tmp.querySelector('table');
+      if (srcTbl) {
+        const rowsData = Array.from(srcTbl.querySelectorAll('tr')).map(tr =>
+          Array.from(tr.children).filter(c => c.tagName === 'TD' || c.tagName === 'TH').map(extractCellPlainWithBreaks)
+        ).filter(r => r.length > 0);
+        if (rowsData.length) {
+          e.preventDefault(); e.stopImmediatePropagation();
+          if (activeTd) fillGridIntoExistingTable(activeTd, rowsData, ed);
+          else { document.execCommand('insertHTML', false, buildLavTableHtml(rowsData, !!srcTbl.querySelector('thead, th') || rowsData.length >= 2)); notifyEditorChanged(ed); }
+          return;
+        }
+      }
+    }
+
+    const plain = cd.getData('text/plain');
+    if (typeof plain === 'string' && plain.length > 0) {
+      e.preventDefault(); e.stopImmediatePropagation();
+      const normalized = plain.replace(/\r\n?/g, '\n'), lines = normalized.split('\n');
+      const parsedTbl = parseMarkdownTable(lines) || parseTsvTable(lines);
+      if (parsedTbl) {
+        if (activeTd) fillGridIntoExistingTable(activeTd, parsedTbl.rows, ed);
+        else { document.execCommand('insertHTML', false, buildLavTableHtml(parsedTbl.rows, parsedTbl.hasHeader)); notifyEditorChanged(ed); }
+        return;
+      }
+      if (lines.length === 1) document.execCommand('insertText', false, normalized);
+      else if (activeTd) document.execCommand('insertHTML', false, lines.map(rEsc).join('<br>'));
+      else if (anc && anc.closest('li')) {
+        const curLi = anc.closest('li'), pList = curLi.parentElement, isChk = pList && pList.classList.contains('lav-chk-list');
+        document.execCommand('insertText', false, lines[0]);
+        let ref = curLi;
+        lines.slice(1).forEach(l => {
+          const nl = document.createElement('li'); if (isChk) nl.setAttribute('data-checked', '0');
+          nl.innerHTML = l ? rEsc(l) : '<br>'; pList.insertBefore(nl, ref.nextSibling); ref = nl;
+        });
+        placeCaret(ref, false);
+      } else {
+        document.execCommand('insertHTML', false, rEsc(lines[0]) + lines.slice(1).map(l => '<div>' + (l ? rEsc(l) : '<br>') + '</div>').join(''));
+      }
+      syncListMeta(ed, true); notifyEditorChanged(ed);
+    }
+  }, true);
+
+  /* ---------- 10. 挂载并监听打开弹窗 ---------- */
+  ['openNoteOverlay', 'openCardOverlay', 'setNoteEditMode', 'setCardEditMode'].forEach(fn => {
+    if (typeof window[fn] === 'function') {
+      const orig = window[fn];
+      window[fn] = function() {
+        const r = orig.apply(this, arguments);
+        setTimeout(() => {
+          enhanceAllMobileToolbars();
+          document.querySelectorAll('.article-editor').forEach(ed => { syncListMeta(ed, true); normalizeTablesInEditor(ed); });
+          refreshMobileContextBars();
+        }, 40);
+        return r;
+      };
+    }
+  });
+
+  enhanceAllMobileToolbars();
+  setTimeout(enhanceAllMobileToolbars, 500);
+})();
+</script>
 </body>
 </html>
