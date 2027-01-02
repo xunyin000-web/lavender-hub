@@ -11049,7 +11049,7 @@
 </script>
   </script>
 <script>
-/* ========== 手机版：统一流式混排编辑器 V6（防滑动误触 + 独立按需悬浮条 + 匀称留白 + 智能贴表 + 待办局部沉底 + 去空行 + 贴图上云） ========== */
+/* ========== 手机版：统一流式混排编辑器 V6.1（双态贴合防卡底 + 失焦自动收起 + 防滑动误触 + 匀称留白 + 智能贴表 + 待办沉底 + 去空行 + 贴图上云） ========== */
 (function setupMobileCleanRichEditor() {
   /* ---------- 1. 统一样式 ---------- */
   const oldSt = document.getElementById('lavRichUpgradeStyleM');
@@ -11069,12 +11069,11 @@
       padding: 2px 8px; border-radius: 99px; font-weight: 700; white-space: nowrap; flex-shrink: 0;
     }
 
-    /* 工具栏横向滑动顺滑防误触 */
     .rt-toolbar { touch-action: pan-x; }
     .rt-btn.lav-ext-btn-m { min-width: 26px; text-align: center; }
 
-    /* 手机窄屏匀称左右留白，底部多留缓冲避免被悬浮条遮挡 */
-    .article-editor { padding: 10px 8px 54px 12px !important; }
+    /* 手机窄屏匀称左右留白 */
+    .article-editor { padding: 10px 8px 36px 12px !important; }
     .article-editor div { margin: 0 !important; }
     .article-editor p { margin: 0 0 2px !important; }
 
@@ -11144,18 +11143,26 @@
     .article-editor li[data-collapsed="1"] > ul,
     .article-editor li[data-collapsed="1"] > ol { display: none !important; }
 
-    /* 独立按需悬浮上下文条（完全脱离主工具栏，平时绝对隐藏） */
+    /* 智能双态上下文条：键盘弹起时悬浮贴合工具栏上方；键盘收起时内嵌在工具栏下方不挡正文 */
     #lavCtxFloatM {
-      position: fixed !important; left: 8px; right: 8px; z-index: 100020;
       display: none !important; align-items: center; gap: 6px;
-      padding: 5px 8px; border-radius: 10px;
-      background: rgba(250, 249, 255, 0.97); border: 1px solid #cfd6f2;
-      box-shadow: 0 4px 14px rgba(42, 49, 98, 0.16); backdrop-filter: blur(6px);
+      padding: 5px 8px; border-radius: 10px; box-sizing: border-box;
+      background: rgba(250, 249, 255, 0.98); border: 1px solid #cfd6f2;
+      box-shadow: 0 3px 10px rgba(42, 49, 98, 0.12);
       overflow-x: auto; flex-wrap: nowrap; scrollbar-width: none;
       -webkit-overflow-scrolling: touch; touch-action: pan-x;
     }
     #lavCtxFloatM::-webkit-scrollbar { display: none; }
     #lavCtxFloatM.show { display: flex !important; }
+    #lavCtxFloatM.is-fixed {
+      position: fixed !important; left: 8px; right: 8px; z-index: 100020;
+      width: auto !important; margin: 0 !important;
+      backdrop-filter: blur(6px); box-shadow: 0 4px 14px rgba(42, 49, 98, 0.18);
+    }
+    #lavCtxFloatM.is-inline {
+      position: static !important; width: 100% !important; flex-basis: 100%;
+      margin: 4px 0 6px !important; z-index: auto !important; top: auto !important;
+    }
     .lcb-btn {
       padding: 4px 9px; border: 1px solid #d5dbf4; background: #fff; color: #3d457c;
       border-radius: 7px; font-size: 12px; font-weight: 700; white-space: nowrap; flex-shrink: 0;
@@ -11214,19 +11221,23 @@
   document.head.appendChild(st);
 
   /* ---------- 2. 辅助函数与防滑动误触绑定 ---------- */
+  let _tappingBarM = false;
   function rEsc(s) { return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
   function toastM(msg, isErr) { if (typeof showLavToastM === 'function') showLavToastM(msg, !!isErr); else if (isErr) alert(msg); }
 
-  /* 轻点才触发，手指滑动 > 8px 自动忽略，同时不收起手机键盘 */
-  function bindSafeTap(btn, fn) {
+  function bindSafeTap(btn, fn, skipRestore) {
     let sx = 0, sy = 0, dragged = false, savedRange = null;
     btn.addEventListener('pointerdown', function(e) {
       sx = e.clientX; sy = e.clientY; dragged = false;
-      const sel = window.getSelection();
-      if (sel && sel.rangeCount) {
-        const r = sel.getRangeAt(0), anc = r.commonAncestorContainer;
-        const el = anc && (anc.nodeType === 1 ? anc : anc.parentElement);
-        if (el && el.closest && el.closest('.article-editor')) savedRange = r.cloneRange();
+      _tappingBarM = true;
+      setTimeout(() => { _tappingBarM = false; }, 350);
+      if (!skipRestore) {
+        const sel = window.getSelection();
+        if (sel && sel.rangeCount) {
+          const r = sel.getRangeAt(0), anc = r.commonAncestorContainer;
+          const el = anc && (anc.nodeType === 1 ? anc : anc.parentElement);
+          if (el && el.closest && el.closest('.article-editor')) savedRange = r.cloneRange();
+        }
       }
     }, { passive: true });
     btn.addEventListener('pointermove', function(e) {
@@ -11236,7 +11247,7 @@
     btn.addEventListener('click', function(e) {
       if (dragged) { dragged = false; return; }
       e.preventDefault(); e.stopPropagation();
-      if (savedRange && !getActiveArticleEditor()) {
+      if (!skipRestore && savedRange && !getActiveArticleEditor()) {
         const sel = window.getSelection(), anc = savedRange.commonAncestorContainer;
         if (sel && anc && document.contains(anc)) {
           try { sel.removeAllRanges(); sel.addRange(savedRange); } catch (err) {}
@@ -11261,6 +11272,11 @@
     const ed = el && el.closest('.article-editor');
     return (ed && ed.getAttribute('contenteditable') === 'true') ? ed : null;
   }
+  function isEditorFocused(ed) {
+    if (!ed || !ed.offsetParent || ed.getAttribute('contenteditable') !== 'true') return false;
+    const ae = document.activeElement;
+    return !!(ae && (ae === ed || ed.contains(ae)));
+  }
   function findToolbarForEditor(ed) {
     if (!ed) return null;
     let p = ed.parentElement;
@@ -11270,6 +11286,14 @@
       p = p.parentElement;
     }
     return Array.from(document.querySelectorAll('.rt-toolbar')).find(t => t.getBoundingClientRect().height > 0) || null;
+  }
+  function isToolbarFixed(tb) {
+    let cur = tb;
+    for (let i = 0; i < 3 && cur && cur !== document.body; i++) {
+      if (getComputedStyle(cur).position === 'fixed') return true;
+      cur = cur.parentElement;
+    }
+    return false;
   }
   function getListKind(l) { return !l ? '' : (l.tagName === 'OL' ? 'ol' : (l.tagName === 'UL' ? (l.classList.contains('lav-chk-list') ? 'chk' : 'ul') : '')); }
   function makeListOfKind(k) { const el = document.createElement(k === 'ol' ? 'ol' : 'ul'); if (k === 'chk') el.className = 'lav-chk-list'; return el; }
@@ -11468,9 +11492,9 @@
     window.applyHeading = wrappedAH;
   }
 
-  /* ---------- 4. 主工具栏精简增强 + 独立按需悬浮上下文条 ---------- */
+  /* ---------- 4. 主工具栏精简增强 + 双态防卡底上下文条 ---------- */
   let _activeCellM = null, _activeTableM = null, _activeEdM = null;
-  let _ctxModeM = '', _dismissedKeyM = '';
+  let _ctxModeM = '', _dismissedKeyM = '', _posTimers = [];
 
   function ensureCtxFloatBar() {
     let bar = document.getElementById('lavCtxFloatM');
@@ -11485,24 +11509,51 @@
   function hideCtxFloatBar() {
     _ctxModeM = '';
     const bar = document.getElementById('lavCtxFloatM');
-    if (bar) bar.classList.remove('show');
+    if (bar) bar.classList.remove('show', 'is-fixed', 'is-inline');
   }
 
   function positionCtxFloatBar() {
     const bar = document.getElementById('lavCtxFloatM');
-    if (!bar || !bar.classList.contains('show') || !_activeEdM) return;
+    if (!bar || !bar.classList.contains('show')) return;
+    if (!_activeEdM || !isEditorFocused(_activeEdM)) {
+      if (!_tappingBarM) hideCtxFloatBar();
+      return;
+    }
     const tb = findToolbarForEditor(_activeEdM);
-    if (!tb) { bar.classList.remove('show'); return; }
+    if (!tb) { hideCtxFloatBar(); return; }
     const r = tb.getBoundingClientRect();
-    if (r.height <= 0 || r.width <= 0) { bar.classList.remove('show'); return; }
-    const bh = bar.offsetHeight || 36;
+    if (r.height <= 0 || r.width <= 0) { hideCtxFloatBar(); return; }
+
     const vh = (window.visualViewport && window.visualViewport.height) || window.innerHeight;
     const vTop = (window.visualViewport && window.visualViewport.offsetTop) || 0;
-    if (r.top - vTop > vh * 0.35) {
-      bar.style.top = Math.max(vTop + 46, r.top - bh - 6) + 'px';
+    const dockedFixed = isToolbarFixed(tb) && (r.top > vTop + 44) && (r.bottom <= vTop + vh + 24);
+
+    if (dockedFixed) {
+      // 键盘弹起状态：悬浮在固定工具栏正上方
+      if (bar.parentElement !== document.body) document.body.appendChild(bar);
+      bar.classList.remove('is-inline');
+      bar.classList.add('is-fixed');
+      const bh = bar.offsetHeight || 36;
+      bar.style.top = Math.max(vTop + 46, r.top - bh - 5) + 'px';
     } else {
-      bar.style.top = Math.min(vTop + vh - bh - 6, r.bottom + 6) + 'px';
+      // 键盘收起 / 工具栏正常排布：直接内嵌到工具栏正下方，永不飘到底部盖正文
+      bar.classList.remove('is-fixed');
+      bar.classList.add('is-inline');
+      bar.style.top = '';
+      if (tb.parentElement && bar.previousElementSibling !== tb) {
+        tb.insertAdjacentElement('afterend', bar);
+      }
     }
+  }
+
+  function schedulePositionSync() {
+    _posTimers.forEach(clearTimeout);
+    _posTimers = [
+      setTimeout(positionCtxFloatBar, 0),
+      setTimeout(positionCtxFloatBar, 120),
+      setTimeout(positionCtxFloatBar, 320),
+      setTimeout(positionCtxFloatBar, 520)
+    ];
   }
 
   function renderCtxFloatBarContent(mode) {
@@ -11515,7 +11566,7 @@
       [['⇥ 缩进','indent'], ['⇤ 退格','outdent'], ['↑','up'], ['↓','down'], ['变正文','toText']].forEach(a => {
         const b = document.createElement('button');
         b.type = 'button'; b.className = 'lcb-btn'; b.textContent = a[0];
-        bindSafeTap(b, () => { if (_activeEdM) runListContextAction(_activeEdM, a[1]); });
+        bindSafeTap(b, () => { if (_activeEdM) runListContextAction(_activeEdM, a[1]); }, false);
         bar.appendChild(b);
       });
     } else if (mode === 'table') {
@@ -11525,19 +11576,19 @@
         if (a[0] === '|') { const s = document.createElement('span'); s.className = 'lcb-sep'; bar.appendChild(s); return; }
         const b = document.createElement('button');
         b.type = 'button'; b.className = 'lcb-btn'; b.textContent = a[0];
-        bindSafeTap(b, () => { if (_activeEdM) runTableContextAction(_activeEdM, a[1]); });
+        bindSafeTap(b, () => { if (_activeEdM) runTableContextAction(_activeEdM, a[1]); }, false);
         bar.appendChild(b);
       });
       [['','#ffffff'],['#f4f1fd','#f4f1fd'],['#eef2fd','#eef2fd'],['#ecf7f1','#ecf7f1'],['#fef7e4','#fef7e4'],['#fdf0f5','#fdf0f5']].forEach(d => {
         const dot = document.createElement('span');
         dot.className = 'lcb-dot'; dot.style.background = d[1];
-        bindSafeTap(dot, () => { if (_activeEdM) runTableBgAction(_activeEdM, d[0]); });
+        bindSafeTap(dot, () => { if (_activeEdM) runTableBgAction(_activeEdM, d[0]); }, false);
         bar.appendChild(dot);
       });
       const sep = document.createElement('span'); sep.className = 'lcb-sep'; bar.appendChild(sep);
       const delB = document.createElement('button');
       delB.type = 'button'; delB.className = 'lcb-btn del'; delB.textContent = '🗑 删表';
-      bindSafeTap(delB, () => { if (_activeEdM) runTableContextAction(_activeEdM, 'delTable'); });
+      bindSafeTap(delB, () => { if (_activeEdM) runTableContextAction(_activeEdM, 'delTable'); }, false);
       bar.appendChild(delB);
     }
 
@@ -11546,7 +11597,7 @@
     bindSafeTap(closeB, () => {
       _dismissedKeyM = _ctxModeM;
       hideCtxFloatBar();
-    });
+    }, true);
     bar.appendChild(closeB);
   }
 
@@ -11556,17 +11607,19 @@
     if (!sel || !sel.rangeCount) { _dismissedKeyM = ''; hideCtxFloatBar(); return; }
     const n = sel.anchorNode, el = n && (n.nodeType === 1 ? n : n.parentElement);
     const ed = el && el.closest ? el.closest('.article-editor') : null;
-    if (!ed || ed.getAttribute('contenteditable') !== 'true') { _dismissedKeyM = ''; hideCtxFloatBar(); return; }
+    if (!ed || !isEditorFocused(ed)) {
+      if (!_tappingBarM) { _dismissedKeyM = ''; hideCtxFloatBar(); }
+      return;
+    }
 
     const cell = el.closest('table.lav-table td, table.lav-table th');
     if (cell && ed.contains(cell)) {
       _activeCellM = cell; _activeTableM = cell.closest('table.lav-table'); _activeEdM = ed;
       if (_dismissedKeyM === 'table') return;
-      _dismissedKeyM = '';
-      _ctxModeM = 'table';
+      _dismissedKeyM = ''; _ctxModeM = 'table';
       renderCtxFloatBarContent('table');
       ensureCtxFloatBar().classList.add('show');
-      positionCtxFloatBar();
+      schedulePositionSync();
       return;
     }
 
@@ -11574,11 +11627,10 @@
     if (li && ed.contains(li)) {
       _activeEdM = ed;
       if (_dismissedKeyM === 'list') return;
-      _dismissedKeyM = '';
-      _ctxModeM = 'list';
+      _dismissedKeyM = ''; _ctxModeM = 'list';
       renderCtxFloatBarContent('list');
       ensureCtxFloatBar().classList.add('show');
-      positionCtxFloatBar();
+      schedulePositionSync();
       return;
     }
 
@@ -11588,20 +11640,32 @@
 
   document.addEventListener('selectionchange', refreshMobileContextBars);
   document.addEventListener('focusin', function() {
-    setTimeout(refreshMobileContextBars, 60);
-    setTimeout(positionCtxFloatBar, 260);
+    setTimeout(refreshMobileContextBars, 50);
+    schedulePositionSync();
+  });
+  document.addEventListener('focusout', function(e) {
+    if (e.target && e.target.closest && e.target.closest('.article-editor')) {
+      setTimeout(() => {
+        if (!_tappingBarM && (!document.activeElement || !document.activeElement.closest('.article-editor'))) {
+          hideCtxFloatBar();
+        }
+      }, 160);
+    }
   });
   document.addEventListener('click', function(e) {
     const t = e.target;
     if (t && t.closest && !t.closest('.article-editor, .rt-toolbar, #lavCtxFloatM')) hideCtxFloatBar();
   });
+  document.addEventListener('scroll', function() {
+    const bar = document.getElementById('lavCtxFloatM');
+    if (bar && bar.classList.contains('show')) positionCtxFloatBar();
+  }, true);
   if (window.visualViewport) {
-    window.visualViewport.addEventListener('resize', positionCtxFloatBar);
-    window.visualViewport.addEventListener('scroll', positionCtxFloatBar);
+    window.visualViewport.addEventListener('resize', schedulePositionSync);
+    window.visualViewport.addEventListener('scroll', schedulePositionSync);
   }
 
   function enhanceAllMobileToolbars() {
-    // 清理旧版误插进主工具栏的列表/表格条
     document.querySelectorAll('.lav-ctx-bar-m').forEach(el => el.remove());
 
     document.querySelectorAll('.article-editor').forEach(ed => {
@@ -11619,8 +11683,8 @@
         }
       }
 
-      if (tb.dataset.lavUpgradedM !== '6') {
-        tb.dataset.lavUpgradedM = '6';
+      if (tb.dataset.lavUpgradedM !== '61') {
+        tb.dataset.lavUpgradedM = '61';
         tb.querySelectorAll('.lav-ext-btn-m, .lav-ext-sep-m').forEach(el => el.remove());
         const anchor = tb.querySelector('button[onclick*="removeFormat"], button[onmousedown*="removeFormat"]') || tb.querySelector('.rt-color-row');
         const frag = document.createDocumentFragment();
@@ -11636,7 +11700,7 @@
         btns.forEach(cfg => {
           const b = document.createElement('button');
           b.type = 'button'; b.className = 'rt-btn lav-ext-btn-m'; b.textContent = cfg.txt;
-          bindSafeTap(b, cfg.fn);
+          bindSafeTap(b, cfg.fn, false);
           frag.appendChild(b);
         });
         const s2 = document.createElement('span'); s2.className = 'rt-sep lav-ext-sep-m'; frag.appendChild(s2);
