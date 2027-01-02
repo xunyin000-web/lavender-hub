@@ -11048,8 +11048,8 @@
 })();
 </script>
   </script>
-  <script>
-/* ========== 手机版：统一流式混排编辑器 V5（触屏上下文条 + 匀称留白 + 智能贴表 + 待办局部沉底 + 去空行 + 贴图上云） ========== */
+<script>
+/* ========== 手机版：统一流式混排编辑器 V6（防滑动误触 + 独立按需悬浮条 + 匀称留白 + 智能贴表 + 待办局部沉底 + 去空行 + 贴图上云） ========== */
 (function setupMobileCleanRichEditor() {
   /* ---------- 1. 统一样式 ---------- */
   const oldSt = document.getElementById('lavRichUpgradeStyleM');
@@ -11057,43 +11057,35 @@
   const st = document.createElement('style');
   st.id = 'lavRichUpgradeStyleM';
   st.textContent = `
-    /* 收掉旧版整篇模式切换按钮、论文按钮与冗余插图行 */
     .seq-style-btn,
     .mode-bar .mode-chip:not([onclick*="export"]),
-    .wf-ed-wrap { display: none !important; }
-    .lav-hidden-img-wrap { display: none !important; }
+    .wf-ed-wrap,
+    .lav-hidden-img-wrap,
+    .lav-ctx-bar-m { display: none !important; }
 
-    /* 顶部模式栏保持极简单行 */
-    .mode-bar {
-      flex-wrap: nowrap !important; align-items: center !important; gap: 6px !important;
-      margin-bottom: 5px !important;
-    }
+    .mode-bar { flex-wrap: nowrap !important; align-items: center !important; gap: 6px !important; margin-bottom: 5px !important; }
     .lav-mode-hint-m {
       font-size: 11px; color: #6e76a6; background: #f3f2fc; border: 1px solid #e0e3f5;
       padding: 2px 8px; border-radius: 99px; font-weight: 700; white-space: nowrap; flex-shrink: 0;
     }
 
-    /* 手机窄屏匀称左右留白 */
-    .article-editor { padding: 10px 8px 20px 12px !important; }
+    /* 工具栏横向滑动顺滑防误触 */
+    .rt-toolbar { touch-action: pan-x; }
+    .rt-btn.lav-ext-btn-m { min-width: 26px; text-align: center; }
+
+    /* 手机窄屏匀称左右留白，底部多留缓冲避免被悬浮条遮挡 */
+    .article-editor { padding: 10px 8px 54px 12px !important; }
     .article-editor div { margin: 0 !important; }
     .article-editor p { margin: 0 0 2px !important; }
 
-    /* 三类列表紧凑间距；仅在含可折叠子项(.has-any-kids)时自动让出左侧三角位 */
-    .article-editor ul:not(.lav-chk-list) {
-      list-style: none !important; margin: 4px 0 5px !important; padding-left: 15px !important;
-    }
-    .article-editor ul.lav-chk-list {
-      list-style: none !important; margin: 4px 0 5px !important; padding-left: 22px !important;
-    }
-    .article-editor ol {
-      list-style: none !important; margin: 4px 0 5px !important; padding-left: 24px !important;
-      counter-reset: lavOlM;
-    }
+    /* 三类列表紧凑间距；仅在含折叠子项(.has-any-kids)时自动让出左侧三角位 */
+    .article-editor ul:not(.lav-chk-list) { list-style: none !important; margin: 4px 0 5px !important; padding-left: 15px !important; }
+    .article-editor ul.lav-chk-list { list-style: none !important; margin: 4px 0 5px !important; padding-left: 22px !important; }
+    .article-editor ol { list-style: none !important; margin: 4px 0 5px !important; padding-left: 24px !important; counter-reset: lavOlM; }
     .article-editor ul:not(.lav-chk-list).has-any-kids { padding-left: 31px !important; }
     .article-editor ul.lav-chk-list.has-any-kids { padding-left: 38px !important; }
     .article-editor ol.has-any-kids { padding-left: 42px !important; }
 
-    /* 嵌套子级收紧，手机多层缩进依然舒展 */
     .article-editor ul ul, .article-editor ol ul { margin: 2px 0 2px !important; padding-left: 17px !important; }
     .article-editor ul ul.lav-chk-list, .article-editor ol ul.lav-chk-list { padding-left: 20px !important; }
     .article-editor ul ol, .article-editor ol ol { margin: 2px 0 2px !important; padding-left: 21px !important; }
@@ -11101,19 +11093,14 @@
     .article-editor ul ul.lav-chk-list.has-any-kids, .article-editor ol ul.lav-chk-list.has-any-kids { padding-left: 36px !important; }
     .article-editor ul ol.has-any-kids, .article-editor ol ol.has-any-kids { padding-left: 39px !important; }
 
-    .article-editor li {
-      position: relative; margin: 3px 0 !important; padding-left: 1px !important;
-      line-height: 1.75; font-size: 15px;
-    }
+    .article-editor li { position: relative; margin: 3px 0 !important; padding-left: 1px !important; line-height: 1.75; font-size: 15px; }
 
     /* 1) 圆点 */
     .article-editor ul:not(.lav-chk-list) > li::before {
       content: ""; position: absolute; left: -13px; top: 10.5px;
       width: 6px; height: 6px; border-radius: 50%; background: #7782cc; box-sizing: border-box;
     }
-    .article-editor ul:not(.lav-chk-list) ul:not(.lav-chk-list) > li::before {
-      background: transparent; border: 1.6px solid #8a94d6;
-    }
+    .article-editor ul:not(.lav-chk-list) ul:not(.lav-chk-list) > li::before { background: transparent; border: 1.6px solid #8a94d6; }
     .article-editor ul:not(.lav-chk-list) ul:not(.lav-chk-list) ul:not(.lav-chk-list) > li::before {
       background: #9ea7de; border: none; border-radius: 1.5px; width: 5.5px; height: 5.5px; top: 11px;
     }
@@ -11125,7 +11112,7 @@
       text-align: right; color: #5b68c4; font-weight: 700; font-size: 14px; font-variant-numeric: tabular-nums;
     }
 
-    /* 3) 待办方框（16px 方便手机点按） */
+    /* 3) 待办方框 */
     .article-editor ul.lav-chk-list > li::before {
       content: ""; position: absolute; left: -21px; top: 5.5px;
       width: 16px; height: 16px; border: 1.6px solid #7d88cf; border-radius: 4.5px;
@@ -11140,7 +11127,7 @@
     .article-editor ul.lav-chk-list > li[data-checked="1"] > ul,
     .article-editor ul.lav-chk-list > li[data-checked="1"] > ol { color: var(--text-main, #23263d); }
 
-    /* 手机易点 18×18 SVG 折叠三角 */
+    /* 清晰 SVG 折叠三角 */
     .article-editor li.has-kids::after {
       content: ""; position: absolute; left: -33px; top: 4px;
       width: 18px; height: 18px; border-radius: 5px;
@@ -11157,34 +11144,32 @@
     .article-editor li[data-collapsed="1"] > ul,
     .article-editor li[data-collapsed="1"] > ol { display: none !important; }
 
-    /* 工具栏新按钮 */
-    .rt-btn.lav-ext-btn-m { min-width: 26px; text-align: center; }
-
-    /* 智能上下文小条（挂在工具栏底部，仅在列表或表格内出现，绝不被输入法挡住） */
-    .lav-ctx-bar-m {
-      display: none; align-items: center; gap: 5px; width: 100%;
-      overflow-x: auto; flex-wrap: nowrap; scrollbar-width: none; -webkit-overflow-scrolling: touch;
-      padding: 5px 2px 1px; margin-top: 4px; border-top: 1px dashed rgba(130,138,200,0.32);
+    /* 独立按需悬浮上下文条（完全脱离主工具栏，平时绝对隐藏） */
+    #lavCtxFloatM {
+      position: fixed !important; left: 8px; right: 8px; z-index: 100020;
+      display: none !important; align-items: center; gap: 6px;
+      padding: 5px 8px; border-radius: 10px;
+      background: rgba(250, 249, 255, 0.97); border: 1px solid #cfd6f2;
+      box-shadow: 0 4px 14px rgba(42, 49, 98, 0.16); backdrop-filter: blur(6px);
+      overflow-x: auto; flex-wrap: nowrap; scrollbar-width: none;
+      -webkit-overflow-scrolling: touch; touch-action: pan-x;
     }
-    .lav-ctx-bar-m::-webkit-scrollbar { display: none; }
-    .lav-ctx-bar-m.show { display: flex; }
+    #lavCtxFloatM::-webkit-scrollbar { display: none; }
+    #lavCtxFloatM.show { display: flex !important; }
     .lcb-btn {
-      padding: 3px 8px; border: 1px solid #d5dbf4; background: #fff; color: #3d457c;
-      border-radius: 6px; font-size: 11.5px; font-weight: 700; white-space: nowrap; flex-shrink: 0;
+      padding: 4px 9px; border: 1px solid #d5dbf4; background: #fff; color: #3d457c;
+      border-radius: 7px; font-size: 12px; font-weight: 700; white-space: nowrap; flex-shrink: 0;
     }
     .lcb-btn:active { background: #e8ecfc; }
     .lcb-btn.del { color: #c93b4b; border-color: #f3c8d0; background: #fff5f6; }
+    .lcb-btn.close { color: #7e85ab; background: #f4f5fc; padding: 4px 7px; margin-left: auto; }
     .lcb-sep { width: 1px; height: 14px; background: #dbe0f2; flex-shrink: 0; }
-    .lcb-dot {
-      width: 17px; height: 17px; border-radius: 50%; border: 1px solid rgba(60,65,110,0.22);
-      display: inline-block; flex-shrink: 0;
-    }
+    .lcb-dot { width: 18px; height: 18px; border-radius: 50%; border: 1px solid rgba(60,65,110,0.22); display: inline-block; flex-shrink: 0; }
 
     /* 手机独立横向滑动表格 */
     .article-editor .lav-tbl-wrap {
       width: 100%; max-width: 100%; overflow-x: auto; overflow-y: visible;
-      -webkit-overflow-scrolling: touch;
-      margin: 7px 0 !important; padding-bottom: 5px;
+      -webkit-overflow-scrolling: touch; margin: 7px 0 !important; padding-bottom: 5px;
     }
     .article-editor table.lav-table {
       width: max-content; min-width: 100%; border-collapse: separate; border-spacing: 0;
@@ -11213,17 +11198,11 @@
     }
     .ltm-title { font-size: 14px; font-weight: 700; color: #363e75; margin-bottom: 10px; display: flex; justify-content: space-between; align-items: center; }
     .ltm-presets { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-bottom: 10px; }
-    .ltm-pre-btn {
-      padding: 6px 4px; border: 1px solid #d7dcf4; background: #fff; color: #424ea3;
-      border-radius: 8px; font-size: 12px; font-weight: 700;
-    }
+    .ltm-pre-btn { padding: 6px 4px; border: 1px solid #d7dcf4; background: #fff; color: #424ea3; border-radius: 8px; font-size: 12px; font-weight: 700; }
     .ltm-pre-btn.active { background: #5b68c4; color: #fff; border-color: #5b68c4; }
     .ltm-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 9px; font-size: 13px; color: #3d457c; }
     .ltm-step { display: inline-flex; align-items: center; gap: 8px; }
-    .ltm-step button {
-      width: 28px; height: 28px; border-radius: 7px; border: 1px solid #cfd6f2;
-      background: #fff; color: #424ea3; font-size: 15px; font-weight: 700;
-    }
+    .ltm-step button { width: 28px; height: 28px; border-radius: 7px; border: 1px solid #cfd6f2; background: #fff; color: #424ea3; font-size: 15px; font-weight: 700; }
     .ltm-step span { min-width: 24px; text-align: center; font-weight: 700; }
     .ltm-foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
 
@@ -11234,34 +11213,63 @@
   `;
   document.head.appendChild(st);
 
-  /* ---------- 2. 辅助工具与自动元素定位 ---------- */
+  /* ---------- 2. 辅助函数与防滑动误触绑定 ---------- */
   function rEsc(s) { return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
-  function toastM(msg, isErr) {
-    if (typeof showLavToastM === 'function') showLavToastM(msg, !!isErr);
-    else if (isErr) alert(msg);
+  function toastM(msg, isErr) { if (typeof showLavToastM === 'function') showLavToastM(msg, !!isErr); else if (isErr) alert(msg); }
+
+  /* 轻点才触发，手指滑动 > 8px 自动忽略，同时不收起手机键盘 */
+  function bindSafeTap(btn, fn) {
+    let sx = 0, sy = 0, dragged = false, savedRange = null;
+    btn.addEventListener('pointerdown', function(e) {
+      sx = e.clientX; sy = e.clientY; dragged = false;
+      const sel = window.getSelection();
+      if (sel && sel.rangeCount) {
+        const r = sel.getRangeAt(0), anc = r.commonAncestorContainer;
+        const el = anc && (anc.nodeType === 1 ? anc : anc.parentElement);
+        if (el && el.closest && el.closest('.article-editor')) savedRange = r.cloneRange();
+      }
+    }, { passive: true });
+    btn.addEventListener('pointermove', function(e) {
+      if (Math.abs(e.clientX - sx) > 8 || Math.abs(e.clientY - sy) > 8) dragged = true;
+    }, { passive: true });
+    btn.addEventListener('mousedown', function(e) { e.preventDefault(); });
+    btn.addEventListener('click', function(e) {
+      if (dragged) { dragged = false; return; }
+      e.preventDefault(); e.stopPropagation();
+      if (savedRange && !getActiveArticleEditor()) {
+        const sel = window.getSelection(), anc = savedRange.commonAncestorContainer;
+        if (sel && anc && document.contains(anc)) {
+          try { sel.removeAllRanges(); sel.addRange(savedRange); } catch (err) {}
+        }
+      }
+      fn(e);
+    });
   }
+
   function getEditorElByCtx(ctx) {
     const ids = ctx === 'note'
       ? ['qnArticle', 'mnArticle', 'mNoteEdArticle', 'noteArticle']
       : ['mNoteArticle', 'mcArticle', 'mCardArticle', 'cardArticle'];
-    for (let i = 0; i < ids.length; i++) {
-      const el = document.getElementById(ids[i]);
-      if (el) return el;
-    }
-    const ovSel = ctx === 'note'
-      ? '#noteOverlay, #noteEditorOverlay, #mNoteOverlay'
-      : '#cardOverlay, #cardEditorOverlay, #mCardOverlay';
-    const ov = document.querySelector(ovSel);
+    for (let i = 0; i < ids.length; i++) { const el = document.getElementById(ids[i]); if (el) return el; }
+    const ov = document.querySelector(ctx === 'note' ? '#noteOverlay, #noteEditorOverlay, #mNoteOverlay' : '#cardOverlay, #cardEditorOverlay, #mCardOverlay');
     return ov ? ov.querySelector('.article-editor') : null;
   }
   function getActiveArticleEditor() {
     const sel = window.getSelection();
-    if (sel && sel.rangeCount) {
-      const n = sel.anchorNode, el = n && (n.nodeType === 1 ? n : n.parentElement);
-      const ed = el && el.closest('.article-editor');
-      if (ed && ed.getAttribute('contenteditable') === 'true') return ed;
+    if (!sel || !sel.rangeCount) return null;
+    const n = sel.anchorNode, el = n && (n.nodeType === 1 ? n : n.parentElement);
+    const ed = el && el.closest('.article-editor');
+    return (ed && ed.getAttribute('contenteditable') === 'true') ? ed : null;
+  }
+  function findToolbarForEditor(ed) {
+    if (!ed) return null;
+    let p = ed.parentElement;
+    for (let i = 0; i < 4 && p; i++) {
+      const tb = p.querySelector('.rt-toolbar');
+      if (tb && tb.getBoundingClientRect().height > 0) return tb;
+      p = p.parentElement;
     }
-    return null;
+    return Array.from(document.querySelectorAll('.rt-toolbar')).find(t => t.getBoundingClientRect().height > 0) || null;
   }
   function getListKind(l) { return !l ? '' : (l.tagName === 'OL' ? 'ol' : (l.tagName === 'UL' ? (l.classList.contains('lav-chk-list') ? 'chk' : 'ul') : '')); }
   function makeListOfKind(k) { const el = document.createElement(k === 'ol' ? 'ol' : 'ul'); if (k === 'chk') el.className = 'lav-chk-list'; return el; }
@@ -11405,12 +11413,10 @@
   }
   function notifyEditorChanged(ed) {
     if (!ed) return;
-    syncListMeta(ed, false);
-    normalizeTablesInEditor(ed);
+    syncListMeta(ed, false); normalizeTablesInEditor(ed);
     ed.dispatchEvent(new Event('input', { bubbles: true }));
     if (typeof updateWordCount === 'function') {
-      const ctx = (ed === getEditorElByCtx('note')) ? 'note' : 'card';
-      try { updateWordCount(ctx); } catch (e) {}
+      try { updateWordCount(ed === getEditorElByCtx('note') ? 'note' : 'card'); } catch (e) {}
     }
   }
 
@@ -11426,8 +11432,7 @@
     const artEl = getEditorElByCtx(ctx);
     if (artEl) {
       artEl.style.display = 'block';
-      const parent = artEl.parentElement;
-      if (parent) parent.querySelectorAll('.wf-ed-wrap').forEach(w => { w.style.display = 'none'; });
+      if (artEl.parentElement) artEl.parentElement.querySelectorAll('.wf-ed-wrap').forEach(w => { w.style.display = 'none'; });
     }
     if (typeof updateWordCount === 'function') { try { updateWordCount(ctx); } catch (e) {} }
   }
@@ -11463,73 +11468,147 @@
     window.applyHeading = wrappedAH;
   }
 
-  /* ---------- 4. 手机工具栏增强 + 内嵌式智能上下文条 ---------- */
-  function bindTouchAction(btn, fn) {
-    const handler = function(e) { e.preventDefault(); e.stopPropagation(); fn(e); };
-    btn.addEventListener('pointerdown', handler);
+  /* ---------- 4. 主工具栏精简增强 + 独立按需悬浮上下文条 ---------- */
+  let _activeCellM = null, _activeTableM = null, _activeEdM = null;
+  let _ctxModeM = '', _dismissedKeyM = '';
+
+  function ensureCtxFloatBar() {
+    let bar = document.getElementById('lavCtxFloatM');
+    if (!bar) {
+      bar = document.createElement('div');
+      bar.id = 'lavCtxFloatM';
+      document.body.appendChild(bar);
+    }
+    return bar;
   }
 
-  function buildCtxBarsForToolbar(tb, ed) {
-    // 1) 列表上下文条（光标进列表才出现）
-    let listBar = tb.querySelector('.lav-list-ctx-m');
-    if (!listBar) {
-      listBar = document.createElement('div');
-      listBar.className = 'lav-ctx-bar-m lav-list-ctx-m';
-      const lActs = [
-        ['⇥ 缩进', 'indent'], ['⇤ 退格', 'outdent'],
-        ['↑ 上移', 'up'],     ['↓ 下移', 'down'],
-        ['T 变正文', 'toText']
-      ];
-      lActs.forEach(a => {
-        const b = document.createElement('button');
-        b.type = 'button'; b.className = 'lcb-btn'; b.textContent = a[0];
-        bindTouchAction(b, () => runListContextAction(ed, a[1]));
-        listBar.appendChild(b);
-      });
-      tb.appendChild(listBar);
-    }
+  function hideCtxFloatBar() {
+    _ctxModeM = '';
+    const bar = document.getElementById('lavCtxFloatM');
+    if (bar) bar.classList.remove('show');
+  }
 
-    // 2) 表格上下文条（光标进表格才出现）
-    let tblBar = tb.querySelector('.lav-tbl-ctx-m');
-    if (!tblBar) {
-      tblBar = document.createElement('div');
-      tblBar.className = 'lav-ctx-bar-m lav-tbl-ctx-m';
-      const tActs = [
-        ['+上行','addRowBefore'], ['+下行','addRowAfter'], ['删行','delRow'], ['|'],
-        ['+左列','addColBefore'], ['+右列','addColAfter'], ['删列','delCol'], ['|'],
-        ['宽+','widenCol'], ['宽-','narrowCol'], ['|']
-      ];
-      tActs.forEach(a => {
-        if (a[0] === '|') { const s = document.createElement('span'); s.className = 'lcb-sep'; tblBar.appendChild(s); return; }
+  function positionCtxFloatBar() {
+    const bar = document.getElementById('lavCtxFloatM');
+    if (!bar || !bar.classList.contains('show') || !_activeEdM) return;
+    const tb = findToolbarForEditor(_activeEdM);
+    if (!tb) { bar.classList.remove('show'); return; }
+    const r = tb.getBoundingClientRect();
+    if (r.height <= 0 || r.width <= 0) { bar.classList.remove('show'); return; }
+    const bh = bar.offsetHeight || 36;
+    const vh = (window.visualViewport && window.visualViewport.height) || window.innerHeight;
+    const vTop = (window.visualViewport && window.visualViewport.offsetTop) || 0;
+    if (r.top - vTop > vh * 0.35) {
+      bar.style.top = Math.max(vTop + 46, r.top - bh - 6) + 'px';
+    } else {
+      bar.style.top = Math.min(vTop + vh - bh - 6, r.bottom + 6) + 'px';
+    }
+  }
+
+  function renderCtxFloatBarContent(mode) {
+    const bar = ensureCtxFloatBar();
+    if (bar.dataset.mode === mode && bar.childElementCount > 0) return;
+    bar.dataset.mode = mode;
+    bar.innerHTML = '';
+
+    if (mode === 'list') {
+      [['⇥ 缩进','indent'], ['⇤ 退格','outdent'], ['↑','up'], ['↓','down'], ['变正文','toText']].forEach(a => {
         const b = document.createElement('button');
         b.type = 'button'; b.className = 'lcb-btn'; b.textContent = a[0];
-        bindTouchAction(b, () => runTableContextAction(ed, a[1]));
-        tblBar.appendChild(b);
+        bindSafeTap(b, () => { if (_activeEdM) runListContextAction(_activeEdM, a[1]); });
+        bar.appendChild(b);
       });
-      const bgs = [['','#ffffff'],['#f4f1fd','#f4f1fd'],['#eef2fd','#eef2fd'],['#ecf7f1','#ecf7f1'],['#fef7e4','#fef7e4'],['#fdf0f5','#fdf0f5']];
-      bgs.forEach(d => {
+    } else if (mode === 'table') {
+      [['+上行','addRowBefore'], ['+下行','addRowAfter'], ['删行','delRow'], ['|'],
+       ['+左列','addColBefore'], ['+右列','addColAfter'], ['删列','delCol'], ['|'],
+       ['宽+','widenCol'], ['宽-','narrowCol'], ['|']].forEach(a => {
+        if (a[0] === '|') { const s = document.createElement('span'); s.className = 'lcb-sep'; bar.appendChild(s); return; }
+        const b = document.createElement('button');
+        b.type = 'button'; b.className = 'lcb-btn'; b.textContent = a[0];
+        bindSafeTap(b, () => { if (_activeEdM) runTableContextAction(_activeEdM, a[1]); });
+        bar.appendChild(b);
+      });
+      [['','#ffffff'],['#f4f1fd','#f4f1fd'],['#eef2fd','#eef2fd'],['#ecf7f1','#ecf7f1'],['#fef7e4','#fef7e4'],['#fdf0f5','#fdf0f5']].forEach(d => {
         const dot = document.createElement('span');
         dot.className = 'lcb-dot'; dot.style.background = d[1];
-        bindTouchAction(dot, () => runTableBgAction(ed, d[0]));
-        tblBar.appendChild(dot);
+        bindSafeTap(dot, () => { if (_activeEdM) runTableBgAction(_activeEdM, d[0]); });
+        bar.appendChild(dot);
       });
-      const sEnd = document.createElement('span'); sEnd.className = 'lcb-sep'; tblBar.appendChild(sEnd);
+      const sep = document.createElement('span'); sep.className = 'lcb-sep'; bar.appendChild(sep);
       const delB = document.createElement('button');
       delB.type = 'button'; delB.className = 'lcb-btn del'; delB.textContent = '🗑 删表';
-      bindTouchAction(delB, () => runTableContextAction(ed, 'delTable'));
-      tblBar.appendChild(delB);
-      tb.appendChild(tblBar);
+      bindSafeTap(delB, () => { if (_activeEdM) runTableContextAction(_activeEdM, 'delTable'); });
+      bar.appendChild(delB);
     }
+
+    const closeB = document.createElement('button');
+    closeB.type = 'button'; closeB.className = 'lcb-btn close'; closeB.textContent = '✕';
+    bindSafeTap(closeB, () => {
+      _dismissedKeyM = _ctxModeM;
+      hideCtxFloatBar();
+    });
+    bar.appendChild(closeB);
+  }
+
+  function refreshMobileContextBars() {
+    _activeCellM = null; _activeTableM = null; _activeEdM = null;
+    const sel = window.getSelection();
+    if (!sel || !sel.rangeCount) { _dismissedKeyM = ''; hideCtxFloatBar(); return; }
+    const n = sel.anchorNode, el = n && (n.nodeType === 1 ? n : n.parentElement);
+    const ed = el && el.closest ? el.closest('.article-editor') : null;
+    if (!ed || ed.getAttribute('contenteditable') !== 'true') { _dismissedKeyM = ''; hideCtxFloatBar(); return; }
+
+    const cell = el.closest('table.lav-table td, table.lav-table th');
+    if (cell && ed.contains(cell)) {
+      _activeCellM = cell; _activeTableM = cell.closest('table.lav-table'); _activeEdM = ed;
+      if (_dismissedKeyM === 'table') return;
+      _dismissedKeyM = '';
+      _ctxModeM = 'table';
+      renderCtxFloatBarContent('table');
+      ensureCtxFloatBar().classList.add('show');
+      positionCtxFloatBar();
+      return;
+    }
+
+    const li = el.closest('li');
+    if (li && ed.contains(li)) {
+      _activeEdM = ed;
+      if (_dismissedKeyM === 'list') return;
+      _dismissedKeyM = '';
+      _ctxModeM = 'list';
+      renderCtxFloatBarContent('list');
+      ensureCtxFloatBar().classList.add('show');
+      positionCtxFloatBar();
+      return;
+    }
+
+    _dismissedKeyM = '';
+    hideCtxFloatBar();
+  }
+
+  document.addEventListener('selectionchange', refreshMobileContextBars);
+  document.addEventListener('focusin', function() {
+    setTimeout(refreshMobileContextBars, 60);
+    setTimeout(positionCtxFloatBar, 260);
+  });
+  document.addEventListener('click', function(e) {
+    const t = e.target;
+    if (t && t.closest && !t.closest('.article-editor, .rt-toolbar, #lavCtxFloatM')) hideCtxFloatBar();
+  });
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener('resize', positionCtxFloatBar);
+    window.visualViewport.addEventListener('scroll', positionCtxFloatBar);
   }
 
   function enhanceAllMobileToolbars() {
+    // 清理旧版误插进主工具栏的列表/表格条
+    document.querySelectorAll('.lav-ctx-bar-m').forEach(el => el.remove());
+
     document.querySelectorAll('.article-editor').forEach(ed => {
-      const scope = ed.parentElement;
-      if (!scope) return;
+      const scope = ed.parentElement; if (!scope) return;
       const tb = scope.querySelector('.rt-toolbar') || (scope.parentElement && scope.parentElement.querySelector('.rt-toolbar'));
       if (!tb) return;
 
-      // 寻找原有的独立“云端插图”条，收进工具栏节省竖屏空间
       const hostBox = scope.closest('.m-overlay, .overlay, .modal-box, .m-body') || scope.parentElement;
       let existingImgBtn = null;
       if (hostBox) {
@@ -11540,8 +11619,8 @@
         }
       }
 
-      if (tb.dataset.lavUpgradedM !== '5') {
-        tb.dataset.lavUpgradedM = '5';
+      if (tb.dataset.lavUpgradedM !== '6') {
+        tb.dataset.lavUpgradedM = '6';
         tb.querySelectorAll('.lav-ext-btn-m, .lav-ext-sep-m').forEach(el => el.remove());
         const anchor = tb.querySelector('button[onclick*="removeFormat"], button[onmousedown*="removeFormat"]') || tb.querySelector('.rt-color-row');
         const frag = document.createDocumentFragment();
@@ -11553,62 +11632,26 @@
           { txt: '☑',  fn: () => toggleLocalListEl(ed, 'chk') },
           { txt: '⊞',  fn: () => openMobileTableModal(ed) }
         ];
-        if (existingImgBtn) {
-          btns.push({ txt: '🖼️', fn: () => { existingImgBtn.click(); } });
-        }
+        if (existingImgBtn) btns.push({ txt: '🖼️', fn: () => existingImgBtn.click() });
         btns.forEach(cfg => {
           const b = document.createElement('button');
           b.type = 'button'; b.className = 'rt-btn lav-ext-btn-m'; b.textContent = cfg.txt;
-          bindTouchAction(b, cfg.fn);
+          bindSafeTap(b, cfg.fn);
           frag.appendChild(b);
         });
         const s2 = document.createElement('span'); s2.className = 'rt-sep lav-ext-sep-m'; frag.appendChild(s2);
         if (anchor) tb.insertBefore(frag, anchor); else tb.appendChild(frag);
       }
 
-      buildCtxBarsForToolbar(tb, ed);
-
       const modeBar = scope.querySelector('.mode-bar') || (hostBox && hostBox.querySelector('.mode-bar'));
       if (modeBar && !modeBar.querySelector('.lav-mode-hint-m')) {
-        const hint = document.createElement('span');
-        hint.className = 'lav-mode-hint-m';
-        hint.textContent = '✦ 混排笔记';
+        const hint = document.createElement('span'); hint.className = 'lav-mode-hint-m'; hint.textContent = '✦ 混排笔记';
         modeBar.insertBefore(hint, modeBar.firstChild);
       }
     });
   }
 
-  let _activeCellM = null, _activeTableM = null, _activeEdM = null;
-
-  function refreshMobileContextBars() {
-    document.querySelectorAll('.lav-ctx-bar-m').forEach(b => b.classList.remove('show'));
-    _activeCellM = null; _activeTableM = null; _activeEdM = null;
-    const sel = window.getSelection();
-    if (!sel || !sel.rangeCount) return;
-    const n = sel.anchorNode, el = n && (n.nodeType === 1 ? n : n.parentElement);
-    const ed = el && el.closest ? el.closest('.article-editor') : null;
-    if (!ed || ed.getAttribute('contenteditable') !== 'true') return;
-    const scope = ed.parentElement;
-    const tb = (scope && scope.querySelector('.rt-toolbar')) || (scope && scope.parentElement && scope.parentElement.querySelector('.rt-toolbar'));
-    if (!tb) return;
-
-    const cell = el.closest('table.lav-table td, table.lav-table th');
-    if (cell && ed.contains(cell)) {
-      _activeCellM = cell; _activeTableM = cell.closest('table.lav-table'); _activeEdM = ed;
-      const bar = tb.querySelector('.lav-tbl-ctx-m');
-      if (bar) bar.classList.add('show');
-      return;
-    }
-    const li = el.closest('li');
-    if (li && ed.contains(li)) {
-      _activeEdM = ed;
-      const bar = tb.querySelector('.lav-list-ctx-m');
-      if (bar) bar.classList.add('show');
-    }
-  }
-  document.addEventListener('selectionchange', refreshMobileContextBars);
-
-  /* ---------- 5. 多行选区识别 / 转正文 / 换类型 / 缩进 / 上下移动 ---------- */
+  /* ---------- 5. 多行选区 / 转正文 / 换类型 / 缩进 / 上下移动 ---------- */
   function placeCaret(el, atStart) {
     if (!el) return;
     const r = document.createRange(); r.selectNodeContents(el); r.collapse(!!atStart);
@@ -11621,8 +11664,7 @@
     return { sc: r.startContainer, so: r.startOffset, ec: r.endContainer, eo: r.endOffset };
   }
   function restoreSelSnapshot(snap, fallbackEl) {
-    const sel = window.getSelection();
-    if (!sel) return;
+    const sel = window.getSelection(); if (!sel) return;
     try {
       if (snap && snap.sc && snap.ec && document.contains(snap.sc) && document.contains(snap.ec)) {
         const r = document.createRange();
@@ -11705,8 +11747,7 @@
   function convertLisToKind(lis, targetKind, ed) {
     const snap = saveSelSnapshot(), groups = [];
     lis.forEach(li => {
-      const p = li.parentElement;
-      if (!p || (p.tagName !== 'UL' && p.tagName !== 'OL')) return;
+      const p = li.parentElement; if (!p || (p.tagName !== 'UL' && p.tagName !== 'OL')) return;
       const g = groups[groups.length - 1];
       if (g && g.parent === p && g.items[g.items.length - 1].nextElementSibling === li) g.items.push(li);
       else groups.push({ parent: p, items: [li] });
@@ -11761,7 +11802,7 @@
     const s2 = window.getSelection(), a2 = s2 && s2.anchorNode ? (s2.anchorNode.nodeType === 1 ? s2.anchorNode : s2.anchorNode.parentElement) : null;
     const nl = a2 && a2.closest ? a2.closest('ul, ol') : null;
     if (nl && kind === 'chk') { nl.classList.add('lav-chk-list'); Array.from(nl.children).forEach(li => { if (li.tagName === 'LI') li.setAttribute('data-checked', '0'); }); }
-    syncListMeta(ed, true); notifyEditorChanged(ed); refreshMobileContextBars();
+    syncListMeta(ed, true); notifyEditorChanged(ed); _dismissedKeyM = ''; refreshMobileContextBars();
   }
   function batchIndentLis(lis, ed) {
     const snap = saveSelSnapshot(); let changed = false;
@@ -11797,17 +11838,14 @@
     refreshMobileContextBars();
   }
   function runListContextAction(ed, act) {
-    const sel = window.getSelection();
-    const lis = getSelectedListItems(ed, sel);
+    const sel = window.getSelection(), lis = getSelectedListItems(ed, sel);
     if (!lis.length) return;
     if (act === 'indent') batchIndentLis(lis, ed);
     else if (act === 'outdent') batchOutdentLis(lis, ed);
     else if (act === 'toText') extractLisToDivs(lis, ed, false);
     else if (act === 'up') {
       const snap = saveSelSnapshot(); let moved = false;
-      lis.forEach(li => {
-        if (li.parentElement && li.previousElementSibling) { li.parentElement.insertBefore(li, li.previousElementSibling); moved = true; }
-      });
+      lis.forEach(li => { if (li.parentElement && li.previousElementSibling) { li.parentElement.insertBefore(li, li.previousElementSibling); moved = true; } });
       if (moved) notifyEditorChanged(ed);
       restoreSelSnapshot(snap, lis[0]);
     } else if (act === 'down') {
@@ -11830,14 +11868,12 @@
     }
     return null;
   }
-
   document.addEventListener('click', function(e) {
     const ed = e.target && e.target.closest ? e.target.closest('.article-editor') : null;
     if (!ed) return;
     let li = findLiByFirstLineY(ed, e.clientY);
     if (!li) { const c = e.target.closest ? e.target.closest('li') : null; if (c && ed.contains(c)) li = c; }
     if (!li || !ed.contains(li)) return;
-
     const rect = li.getBoundingClientRect(), dx = e.clientX - rect.left, dy = e.clientY - rect.top;
     if (dy < -6 || dy > 38) return;
 
@@ -11845,7 +11881,6 @@
     const triLeft = kind === 'ol' ? -50 : (kind === 'chk' ? -45 : -38);
     const triRight = kind === 'ol' ? -25 : (kind === 'chk' ? -22 : -15);
 
-    // 1) 折叠三角（阅读与编辑模式都可随时折叠展开）
     if (li.classList.contains('has-kids') && dx >= triLeft && dx <= triRight) {
       e.preventDefault(); e.stopPropagation();
       if (li.getAttribute('data-collapsed') === '1') li.removeAttribute('data-collapsed');
@@ -11853,8 +11888,6 @@
       if (ed.getAttribute('contenteditable') === 'true') notifyEditorChanged(ed);
       return;
     }
-
-    // 2) 待办方框（编辑模式下可勾选，且严格只在当前待办段内自动沉底）
     if (kind === 'chk' && dx > -23 && dx <= 0) {
       if (ed.getAttribute('contenteditable') !== 'true') return;
       e.preventDefault(); e.stopPropagation();
@@ -11869,7 +11902,7 @@
     }
   }, true);
 
-  /* ---------- 7. 键盘交互（外接键盘 / 手机退格变正文 / 回车退空列表 / 快捷输入） ---------- */
+  /* ---------- 7. 键盘交互 ---------- */
   function mobileKeydownHandler(e) {
     const ed = getActiveArticleEditor(); if (!ed) return;
     const sel = window.getSelection(); if (!sel || !sel.rangeCount) return;
@@ -11892,12 +11925,8 @@
     }
     if (e.key === 'Tab') {
       const lis = getSelectedListItems(ed, sel);
-      if (lis.length) {
-        e.preventDefault(); e.stopPropagation();
-        if (e.shiftKey) batchOutdentLis(lis, ed); else batchIndentLis(lis, ed);
-      } else if (!e.shiftKey) {
-        e.preventDefault(); e.stopPropagation(); document.execCommand('insertText', false, '\u3000\u3000');
-      }
+      if (lis.length) { e.preventDefault(); e.stopPropagation(); if (e.shiftKey) batchOutdentLis(lis, ed); else batchIndentLis(lis, ed); }
+      else if (!e.shiftKey) { e.preventDefault(); e.stopPropagation(); document.execCommand('insertText', false, '\u3000\u3000'); }
     }
   }
   try { onArticleKeydown = mobileKeydownHandler; } catch (e) {}
@@ -11921,7 +11950,7 @@
     li.innerHTML = rest ? rEsc(rest) : '<br>'; list.appendChild(li);
     const blk = (ae !== ed && (ae.tagName === 'DIV' || ae.tagName === 'P')) ? ae : null;
     if (blk && blk.parentNode) blk.parentNode.replaceChild(list, blk); else { tn.parentNode.insertBefore(list, tn); tn.remove(); }
-    placeCaret(li, false); notifyEditorChanged(ed); refreshMobileContextBars();
+    placeCaret(li, false); notifyEditorChanged(ed); _dismissedKeyM = ''; refreshMobileContextBars();
   });
 
   /* ---------- 8. 手机建表弹窗 + 表格编辑 + 智能贴表 ---------- */
@@ -11962,13 +11991,12 @@
     const startTr = startCell.parentElement;
     const startR = Array.prototype.indexOf.call(tbody.children, startTr);
     const startC = Array.prototype.indexOf.call(startTr.children, startCell);
-    const needR = startR + rowsData.length;
-    const needC = startC + Math.max.apply(null, rowsData.map(r => r.length));
+    const needR = startR + rowsData.length, needC = startC + Math.max.apply(null, rowsData.map(r => r.length));
     const cg = tbl.querySelector('colgroup');
     while (cg && cg.children.length < needC) { const col = document.createElement('col'); col.style.width = '110px'; cg.appendChild(col); }
     Array.from(tbody.children).forEach(tr => {
-      const isThRow = tr.firstElementChild && tr.firstElementChild.tagName === 'TH';
-      while (tr.children.length < needC) { const c = document.createElement(isThRow ? 'th' : 'td'); c.innerHTML = '<br>'; tr.appendChild(c); }
+      const isTh = tr.firstElementChild && tr.firstElementChild.tagName === 'TH';
+      while (tr.children.length < needC) { const c = document.createElement(isTh ? 'th' : 'td'); c.innerHTML = '<br>'; tr.appendChild(c); }
     });
     while (tbody.children.length < needR) {
       const tr = document.createElement('tr');
@@ -11988,8 +12016,7 @@
   function ensureMobileTableModal() {
     let m = document.getElementById('lavTableModalM');
     if (m) return m;
-    m = document.createElement('div');
-    m.id = 'lavTableModalM';
+    m = document.createElement('div'); m.id = 'lavTableModalM';
     m.onclick = function(e) { if (e.target === m) m.classList.remove('show'); };
     m.innerHTML =
       '<div class="ltm-box">' +
@@ -12003,28 +12030,21 @@
         '<div class="ltm-row"><span>行数</span><div class="ltm-step"><button type="button" id="ltmRDec">−</button><span id="ltmRVal">3</span><button type="button" id="ltmRInc">+</button></div></div>' +
         '<div class="ltm-row"><span>列数</span><div class="ltm-step"><button type="button" id="ltmCDec">−</button><span id="ltmCVal">3</span><button type="button" id="ltmCInc">+</button></div></div>' +
         '<div class="ltm-row"><label style="display:flex;align-items:center;gap:6px;font-weight:600;"><input type="checkbox" id="ltmHeadCb" checked style="width:auto;margin:0;accent-color:#5b68c4;"> 包含表头</label></div>' +
-        '<div class="ltm-foot">' +
-          '<button type="button" class="btn-ghost" onclick="document.getElementById(\'lavTableModalM\').classList.remove(\'show\')">取消</button>' +
-          '<button type="button" class="btn-primary" id="ltmInsertBtn">插入表格</button>' +
-        '</div>' +
+        '<div class="ltm-foot"><button type="button" class="btn-ghost" onclick="document.getElementById(\'lavTableModalM\').classList.remove(\'show\')">取消</button><button type="button" class="btn-primary" id="ltmInsertBtn">插入表格</button></div>' +
       '</div>';
     document.body.appendChild(m);
-
     function syncVals() {
       document.getElementById('ltmRVal').textContent = _tmRows;
       document.getElementById('ltmCVal').textContent = _tmCols;
       m.querySelectorAll('.ltm-pre-btn').forEach(b => b.classList.toggle('active', Number(b.dataset.r) === _tmRows && Number(b.dataset.c) === _tmCols));
     }
-    m.querySelectorAll('.ltm-pre-btn').forEach(b => {
-      b.onclick = () => { _tmRows = Number(b.dataset.r); _tmCols = Number(b.dataset.c); syncVals(); };
-    });
+    m.querySelectorAll('.ltm-pre-btn').forEach(b => { b.onclick = () => { _tmRows = Number(b.dataset.r); _tmCols = Number(b.dataset.c); syncVals(); }; });
     document.getElementById('ltmRDec').onclick = () => { _tmRows = Math.max(1, _tmRows - 1); syncVals(); };
     document.getElementById('ltmRInc').onclick = () => { _tmRows = Math.min(20, _tmRows + 1); syncVals(); };
     document.getElementById('ltmCDec').onclick = () => { _tmCols = Math.max(1, _tmCols - 1); syncVals(); };
     document.getElementById('ltmCInc').onclick = () => { _tmCols = Math.min(12, _tmCols + 1); syncVals(); };
     document.getElementById('ltmInsertBtn').onclick = () => {
-      const wh = document.getElementById('ltmHeadCb').checked;
-      const data = [];
+      const wh = document.getElementById('ltmHeadCb').checked, data = [];
       for (let i = 0; i < _tmRows; i++) { const row = []; for (let j = 0; j < _tmCols; j++) row.push(wh && i === 0 ? ('列' + (j + 1)) : ''); data.push(row); }
       m.classList.remove('show');
       if (_tmEditor) {
@@ -12045,13 +12065,7 @@
     _tmRange = (sel && sel.rangeCount && ed.contains(sel.getRangeAt(0).commonAncestorContainer)) ? sel.getRangeAt(0).cloneRange() : null;
     ensureMobileTableModal().classList.add('show');
   }
-
-  function runTableBgAction(ed, bg) {
-    if (!_activeCellM || !_activeTableM) return;
-    _activeCellM.style.backgroundColor = bg || '';
-    notifyEditorChanged(ed);
-  }
-
+  function runTableBgAction(ed, bg) { if (!_activeCellM || !_activeTableM) return; _activeCellM.style.backgroundColor = bg || ''; notifyEditorChanged(ed); }
   function runTableContextAction(ed, act) {
     if (!_activeCellM || !_activeTableM) return;
     normalizeTablesInEditor(ed);
@@ -12077,11 +12091,8 @@
     } else if (act === 'delCol') {
       if (colCnt <= 1) wrap.remove();
       else { if (cg && cg.children[cIdx]) cg.children[cIdx].remove(); Array.from(tbody.children).forEach(row => { if (row.children[cIdx]) row.children[cIdx].remove(); }); }
-    } else if (act === 'delTable') {
-      wrap.remove();
-    }
-    notifyEditorChanged(ed);
-    refreshMobileContextBars();
+    } else if (act === 'delTable') wrap.remove();
+    notifyEditorChanged(ed); refreshMobileContextBars();
   }
 
   /* ---------- 9. 复制纯净单换行 + 智能粘贴（贴图上云 / 表格 / 单换行） ---------- */
@@ -12162,7 +12173,6 @@
     document.execCommand('insertHTML', false, '<span id="' + phId + '" class="lav-img-uploading" contenteditable="false">⏳ 正在上传图片到云端...</span>');
     const fr = new FileReader();
     fr.onload = function() {
-      const dataUrl = String(fr.result || '');
       google.script.run.withSuccessHandler(saved => {
         const ph = document.getElementById(phId);
         if (saved && saved.id) {
@@ -12176,7 +12186,7 @@
       }).withFailureHandler(err => {
         const ph = document.getElementById(phId); if (ph) ph.remove();
         toastM('⚠️ 图片上传失败：' + (err && err.message ? err.message : err), true);
-      }).uploadNoteImageToDrive(dataUrl, file.type || 'image/png', file.name || '');
+      }).uploadNoteImageToDrive(String(fr.result || ''), file.type || 'image/png', file.name || '');
     };
     fr.readAsDataURL(file);
   }
@@ -12246,12 +12256,13 @@
     }
   }, true);
 
-  /* ---------- 10. 挂载并监听打开弹窗 ---------- */
-  ['openNoteOverlay', 'openCardOverlay', 'setNoteEditMode', 'setCardEditMode'].forEach(fn => {
+  /* ---------- 10. 挂载并监听弹窗开关 ---------- */
+  ['openNoteOverlay', 'openCardOverlay', 'setNoteEditMode', 'setCardEditMode', 'closeNoteOverlay', 'closeCardOverlay'].forEach(fn => {
     if (typeof window[fn] === 'function') {
       const orig = window[fn];
       window[fn] = function() {
         const r = orig.apply(this, arguments);
+        hideCtxFloatBar();
         setTimeout(() => {
           enhanceAllMobileToolbars();
           document.querySelectorAll('.article-editor').forEach(ed => { syncListMeta(ed, true); normalizeTablesInEditor(ed); });
